@@ -1,0 +1,464 @@
+import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import multer from "multer";
+import type { Request, Response } from "express";
+import type { RequestHandler } from "express";
+import type { Server } from "socket.io";
+import { z } from "zod";
+import { db, inTransaction } from "../database/db";
+import { HttpError } from "../errors";
+import {
+  assertConversationMember,
+  conversationRoom,
+  createMessage,
+  getMediaRecord,
+  mediaDirectory,
+  type MessageType
+} from "../services/chat";
+
+type ConversationRecord = {
+  id: number;
+  createdAt: string;
+  partner: { id: number; name: string; email: string };
+  lastMessage: null | {
+    id: number;
+    content: string;
+    createdAt: string;
+    senderId: number;
+  };
+};
+
+const userIdSchema = z.coerce.number().int().positive();
+const messageSchema = z.object({
+  type: z.literal("text"),
+  content: z.string().trim().min(1).max(4000)
+}).or(z.object({
+  content: z.string().trim().min(1).max(4000)
+}).transform(({ content }) => ({ type: "text" as const, content }))).or(
+  z.object({
+    type: z.literal("location"),
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180)
+  })
+);
+const conversationSchema = z.object({
+  userId: userIdSchema
+});
+const messageQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  before: z.preprocess(
+    (value) => (value === undefined ? undefined : Number(value)),
+    z.number().int().positive().optional()
+  )
+});
+const mediaKindSchema = z.enum(["image", "voice"]);
+const mediaUploadParser = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 }
+});
+
+export const mediaUpload: RequestHandler = (req, res, next) => {
+  mediaUploadParser.single("file")(req, res, (error: unknown) => {
+    if (!error) {
+      next();
+      return;
+    }
+
+    if (error instanceof multer.MulterError) {
+      next(
+        new HttpError(
+          error.code === "LIMIT_FILE_SIZE" ? 413 : 400,
+          error.code === "LIMIT_FILE_SIZE"
+            ? "Media files must be 15 MB or smaller"
+            : "Invalid media upload"
+        )
+      );
+      return;
+    }
+
+    next(error);
+  });
+};
+
+function authenticatedUserId(req: Request): number {
+  if (!req.userId) {
+    throw new HttpError(401, "Authentication required");
+  }
+  return req.userId;
+}
+
+function conversationById(conversationId: number, userId: number): ConversationRecord {
+  const record = db
+    .prepare(
+      `SELECT c.id, c.created_at AS createdAt,
+              partner.id AS partnerId, partner.name AS partnerName,
+              partner.email AS partnerEmail,
+              (SELECT m.id FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
+              (SELECT m.content FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastContent,
+              (SELECT m.created_at FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastCreatedAt,
+              (SELECT m.sender_id FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastSenderId
+       FROM conversations c
+       JOIN conversation_members mine
+         ON mine.conversation_id = c.id AND mine.user_id = ?
+       JOIN conversation_members theirs
+         ON theirs.conversation_id = c.id AND theirs.user_id <> mine.user_id
+       JOIN users partner ON partner.id = theirs.user_id
+       WHERE c.id = ?`
+    )
+    .get(userId, conversationId) as
+    | {
+        id: number;
+        createdAt: string;
+        partnerId: number;
+        partnerName: string;
+        partnerEmail: string;
+        lastId: number | null;
+        lastContent: string | null;
+        lastCreatedAt: string | null;
+        lastSenderId: number | null;
+      }
+    | undefined;
+
+  if (!record) {
+    throw new HttpError(404, "Conversation not found");
+  }
+
+  return {
+    id: record.id,
+    createdAt: record.createdAt,
+    partner: {
+      id: record.partnerId,
+      name: record.partnerName,
+      email: record.partnerEmail
+    },
+    lastMessage:
+      record.lastId === null
+        ? null
+        : {
+            id: record.lastId,
+            content: record.lastContent as string,
+            createdAt: record.lastCreatedAt as string,
+            senderId: record.lastSenderId as number
+          }
+  };
+}
+
+export function listUsers(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const searchParsed = z.string().trim().max(100).safeParse(req.query.search ?? "");
+  if (!searchParsed.success) {
+    throw new HttpError(400, "Search query must be at most 100 characters");
+  }
+
+  const search = `%${searchParsed.data}%`;
+  const users = db
+    .prepare(
+      `SELECT id, name, email FROM users
+       WHERE id <> ? AND (name LIKE ? COLLATE NOCASE OR email LIKE ? COLLATE NOCASE)
+       ORDER BY name COLLATE NOCASE LIMIT 50`
+    )
+    .all(userId, search, search);
+
+  res.json({ users });
+}
+
+export function listConversations(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const conversations = db
+    .prepare(
+      `SELECT c.id, c.created_at AS createdAt,
+              partner.id AS partnerId, partner.name AS partnerName,
+              partner.email AS partnerEmail,
+              (SELECT m.id FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
+              (SELECT m.content FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastContent,
+              (SELECT m.created_at FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastCreatedAt,
+              (SELECT m.sender_id FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastSenderId
+       FROM conversations c
+       JOIN conversation_members mine
+         ON mine.conversation_id = c.id AND mine.user_id = ?
+       JOIN conversation_members theirs
+         ON theirs.conversation_id = c.id AND theirs.user_id <> mine.user_id
+       JOIN users partner ON partner.id = theirs.user_id
+       ORDER BY COALESCE(
+         (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id), c.id
+       ) DESC`
+    )
+    .all(userId) as Array<{
+      id: number;
+      createdAt: string;
+      partnerId: number;
+      partnerName: string;
+      partnerEmail: string;
+      lastId: number | null;
+      lastContent: string | null;
+      lastCreatedAt: string | null;
+      lastSenderId: number | null;
+    }>;
+
+  res.json({
+    conversations: conversations.map((record) => ({
+      id: record.id,
+      createdAt: record.createdAt,
+      partner: {
+        id: record.partnerId,
+        name: record.partnerName,
+        email: record.partnerEmail
+      },
+      lastMessage:
+        record.lastId === null
+          ? null
+          : {
+              id: record.lastId,
+              content: record.lastContent as string,
+              createdAt: record.lastCreatedAt as string,
+              senderId: record.lastSenderId as number
+            }
+    }))
+  });
+}
+
+export function createConversation(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const parsed = conversationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message ?? "Invalid request");
+  }
+
+  const partnerId = parsed.data.userId;
+  if (partnerId === userId) {
+    throw new HttpError(400, "You cannot start a conversation with yourself");
+  }
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(partnerId)) {
+    throw new HttpError(404, "User not found");
+  }
+
+  const directKey = [userId, partnerId].sort((a, b) => a - b).join(":");
+  let conversationId = (
+    db.prepare("SELECT id FROM conversations WHERE direct_key = ?").get(directKey) as
+      | { id: number }
+      | undefined
+  )?.id;
+
+  if (!conversationId) {
+    conversationId = inTransaction(() => {
+      const result = db
+        .prepare("INSERT INTO conversations (direct_key) VALUES (?)")
+        .run(directKey);
+      const id = Number(result.lastInsertRowid);
+      const addMember = db.prepare(
+        "INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?)"
+      );
+      addMember.run(id, userId);
+      addMember.run(id, partnerId);
+      return id;
+    });
+  }
+
+  res.status(201).json({ conversation: conversationById(conversationId, userId) });
+}
+
+export function listMessages(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const parsedId = userIdSchema.safeParse(req.params.conversationId);
+  const query = messageQuerySchema.safeParse(req.query);
+  if (!parsedId.success || !query.success) {
+    throw new HttpError(400, "Invalid conversation id or message pagination");
+  }
+
+  const conversationId = parsedId.data;
+  assertConversationMember(conversationId, userId);
+  const { limit, before } = query.data;
+  const selectMessages = `SELECT m.id, m.conversation_id AS conversationId,
+                                 m.sender_id AS senderId, u.name AS senderName,
+                                 m.content, m.created_at AS createdAt,
+                                 m.message_type AS type, m.media_key AS mediaKey,
+                                 m.mime_type AS mimeType, m.latitude, m.longitude
+                          FROM messages m JOIN users u ON u.id = m.sender_id
+                          WHERE m.conversation_id = ?`;
+  const records = (before
+    ? db
+        .prepare(`${selectMessages} AND m.id < ? ORDER BY m.id DESC LIMIT ?`)
+        .all(conversationId, before, limit)
+    : db
+        .prepare(`${selectMessages} ORDER BY m.id DESC LIMIT ?`)
+        .all(conversationId, limit)) as Array<{
+    id: number;
+    conversationId: number;
+    senderId: number;
+    senderName: string;
+    content: string;
+    createdAt: string;
+    type: MessageType;
+    mediaKey: string | null;
+    mimeType: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  }>;
+
+  const messages = records.reverse().map((record) => ({
+    id: record.id,
+    conversationId: record.conversationId,
+    senderId: record.senderId,
+    senderName: record.senderName,
+    content: record.content,
+    createdAt: record.createdAt,
+    type: record.type,
+    ...(record.mediaKey ? { mediaUrl: `/api/media/${record.mediaKey}` } : {}),
+    ...(record.mimeType ? { mimeType: record.mimeType } : {}),
+    ...(record.latitude !== null ? { latitude: record.latitude } : {}),
+    ...(record.longitude !== null ? { longitude: record.longitude } : {})
+  }));
+  res.json({ messages });
+}
+
+export function sendMessage(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const parsedId = userIdSchema.safeParse(req.params.conversationId);
+  const parsedMessage = messageSchema.safeParse(req.body);
+  if (!parsedId.success || !parsedMessage.success) {
+    throw new HttpError(
+      400,
+      parsedMessage.success
+        ? "Invalid conversation id"
+        : (parsedMessage.error.issues[0]?.message ?? "Invalid message")
+    );
+  }
+
+  const input =
+    parsedMessage.data.type === "location"
+        ? parsedMessage.data
+        : { type: "text" as const, content: parsedMessage.data.content };
+  const message = createMessage(parsedId.data, userId, input);
+  const io = req.app.get("io") as Server | undefined;
+  io?.to(conversationRoom(parsedId.data)).emit("message:new", message);
+  res.status(201).json({ message });
+}
+
+function mediaSignatureMatches(
+  buffer: Buffer,
+  kind: "image" | "voice",
+  mimeType: string
+): boolean {
+  if (kind === "image") {
+    if (mimeType === "image/jpeg") {
+        return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+    if (mimeType === "image/png") {
+        return buffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
+    }
+    if (mimeType === "image/webp") {
+        return (
+          buffer.toString("ascii", 0, 4) === "RIFF" &&
+          buffer.toString("ascii", 8, 12) === "WEBP"
+        );
+    }
+    return false;
+  }
+
+  if (mimeType === "audio/mp4" || mimeType === "audio/m4a") {
+    return buffer.toString("ascii", 4, 8) === "ftyp";
+  }
+  if (mimeType === "audio/mpeg") {
+    return (
+        buffer.toString("ascii", 0, 3) === "ID3" ||
+        (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)
+    );
+  }
+  if (mimeType === "audio/aac") {
+    return buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0;
+  }
+  if (mimeType === "audio/wav") {
+    return (
+        buffer.toString("ascii", 0, 4) === "RIFF" &&
+        buffer.toString("ascii", 8, 12) === "WAVE"
+    );
+  }
+  if (mimeType === "audio/webm") {
+    return buffer.subarray(0, 4).equals(Buffer.from("1a45dfa3", "hex"));
+  }
+  return false;
+}
+
+export function sendMediaMessage(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const parsedId = userIdSchema.safeParse(req.params.conversationId);
+  const parsedKind = mediaKindSchema.safeParse(req.body.type);
+  if (!parsedId.success || !parsedKind.success) {
+    throw new HttpError(400, "Invalid conversation id or media type");
+  }
+  if (!req.file) {
+    throw new HttpError(400, "Choose an image or voice recording to send");
+  }
+
+  const conversationId = parsedId.data;
+  const { buffer, mimetype, size } = req.file;
+  const kind = parsedKind.data;
+  assertConversationMember(conversationId, userId);
+
+  const allowedMimeTypes =
+    kind === "image"
+        ? ["image/jpeg", "image/png", "image/webp"]
+        : ["audio/mp4", "audio/m4a", "audio/mpeg", "audio/aac", "audio/wav", "audio/webm"];
+  if (!allowedMimeTypes.includes(mimetype) || !mediaSignatureMatches(buffer, kind, mimetype)) {
+    throw new HttpError(415, "This file format is not supported");
+  }
+  if (kind === "image" && size > 10 * 1024 * 1024) {
+    throw new HttpError(413, "Images must be 10 MB or smaller");
+  }
+
+  const mediaKey = randomUUID();
+  const mediaPath = path.join(mediaDirectory, mediaKey);
+  fs.writeFileSync(mediaPath, buffer, { flag: "wx" });
+
+  let message;
+  try {
+    message = createMessage(conversationId, userId, {
+        type: kind,
+        mediaKey,
+        mimeType: mimetype
+    });
+  } catch (error) {
+    try {
+        fs.unlinkSync(mediaPath);
+    } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          "Media message failed and its uploaded file could not be removed"
+        );
+    }
+    throw error;
+  }
+
+  const io = req.app.get("io") as Server | undefined;
+  io?.to(conversationRoom(conversationId)).emit("message:new", message);
+  res.status(201).json({ message });
+}
+
+export function readMedia(req: Request, res: Response): void {
+  const userId = authenticatedUserId(req);
+  const parsedMediaKey = z.string().uuid().safeParse(req.params.mediaKey);
+  if (!parsedMediaKey.success) {
+    throw new HttpError(404, "Media not found");
+  }
+
+  const media = getMediaRecord(parsedMediaKey.data);
+  if (!media) {
+    throw new HttpError(404, "Media not found");
+  }
+  assertConversationMember(media.conversationId, userId);
+
+  res
+    .type(media.mimeType)
+    .set("Cache-Control", "private, max-age=3600")
+    .set("X-Content-Type-Options", "nosniff")
+    .sendFile(path.join(mediaDirectory, parsedMediaKey.data));
+}
