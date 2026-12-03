@@ -44,12 +44,11 @@ app.get("/health", (_req, res) => {
   }
 });
 app.use("/api", apiRouter);
-app.use((_req, res) => {
-  res.status(404).json({ error: "Route not found" });
-});
-
 app.get("/", (_req, res) => {
   res.json({ message: "Welcome to Chatly server!" });
+});
+app.use((_req, res) => {
+  res.status(404).json({ error: "Route not found" });
 });
 const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
   if (error instanceof HttpError) {
@@ -72,9 +71,11 @@ const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => 
 };
 app.use(errorHandler);
 
-httpServer.listen(env.port, "0.0.0.0", () => {
-  console.log(`Chatly server listening on 0.0.0.0:${env.port}`);
-});
+if (!process.env.VERCEL && require.main === module) {
+  httpServer.listen(env.port, "0.0.0.0", () => {
+    console.log(`Chatly server listening on 0.0.0.0:${env.port}`);
+  });
+}
 
 function shutdown(): void {
   io.close(() => {
@@ -83,5 +84,9 @@ function shutdown(): void {
   });
 }
 
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);
+if (!process.env.VERCEL) {
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+}
+
+export { app, httpServer };

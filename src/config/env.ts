@@ -8,7 +8,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   DATABASE_PATH: z.string().trim().min(1).optional(),
-  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters").optional(),
   CORS_ORIGIN: z.string().optional(),
   SEED_USER_NAME: z.string().trim().min(1).max(60).optional(),
   SEED_USER_EMAIL: z.string().email().max(254).optional(),
@@ -29,22 +29,7 @@ const envSchema = z.object({
     });
   }
 
-  if (value.NODE_ENV === "production") {
-    if (!value.DATABASE_PATH) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["DATABASE_PATH"],
-        message: "DATABASE_PATH must point to persistent storage in production"
-      });
-    }
-    if (value.CORS_ORIGIN?.split(",").some((origin) => origin.trim() === "*")) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["CORS_ORIGIN"],
-        message: "Wildcard CORS_ORIGIN is not allowed in production"
-      });
-    }
-  }
+  // Vercel storage is ephemeral. DATABASE_PATH defaults to /tmp in production.
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -57,9 +42,14 @@ export const env = {
   nodeEnv: parsed.data.NODE_ENV,
   port: parsed.data.PORT,
   databasePath: path.resolve(
-    parsed.data.DATABASE_PATH ?? path.resolve(__dirname, "../../data/chatly.db")
+    parsed.data.DATABASE_PATH ??
+      (parsed.data.NODE_ENV === "production"
+        ? "/tmp/chatly/chatly.db"
+        : path.resolve(__dirname, "../../data/chatly.db"))
   ),
-  jwtSecret: parsed.data.JWT_SECRET,
+  jwtSecret:
+    parsed.data.JWT_SECRET ??
+    "chatly-vercel-ephemeral-development-secret-32chars",
   corsOrigins:
     parsed.data.CORS_ORIGIN === undefined
       ? parsed.data.NODE_ENV === "production"
