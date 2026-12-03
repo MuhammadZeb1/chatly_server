@@ -20,7 +20,12 @@ import {
 type ConversationRecord = {
   id: number;
   createdAt: string;
-  partner: { id: number; name: string; email: string };
+  partner: {
+    id: number;
+    name: string;
+    email: string | null;
+    phoneNumber: string | null;
+  };
   lastMessage: null | {
     id: number;
     content: string;
@@ -96,6 +101,7 @@ async function conversationById(
     sql: `SELECT c.id, c.created_at AS createdAt,
                  partner.id AS partnerId, partner.name AS partnerName,
                  partner.email AS partnerEmail,
+                 partner.phone_number AS partnerPhoneNumber,
                  (SELECT m.id FROM messages m
                   WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
                  (SELECT m.content FROM messages m
@@ -125,7 +131,11 @@ async function conversationById(
     partner: {
       id: Number(row.partnerId),
       name: String(row.partnerName),
-      email: String(row.partnerEmail)
+      email: row.partnerEmail === null ? null : String(row.partnerEmail),
+      phoneNumber:
+        row.partnerPhoneNumber === null
+          ? null
+          : String(row.partnerPhoneNumber)
     },
     lastMessage: lastId === null
       ? null
@@ -146,18 +156,26 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
   }
 
   const search = `%${searchParsed.data}%`;
+  const phoneSearch =
+    `%${searchParsed.data.replace(/[\s().-]/g, "")}%`;
   const result = await db.execute({
-    sql: `SELECT id, name, email FROM users
-          WHERE id <> ? AND (name LIKE ? COLLATE NOCASE OR email LIKE ? COLLATE NOCASE)
+    sql: `SELECT id, name, email, phone_number FROM users
+          WHERE id <> ? AND (
+            name LIKE ? COLLATE NOCASE
+            OR email LIKE ? COLLATE NOCASE
+            OR phone_number LIKE ?
+          )
           ORDER BY name COLLATE NOCASE LIMIT 50`,
-    args: [userId, search, search]
+    args: [userId, search, search, phoneSearch]
   });
 
   res.json({
     users: result.rows.map((row) => ({
       id: Number(row.id),
       name: String(row.name),
-      email: String(row.email)
+      email: row.email === null ? null : String(row.email),
+      phoneNumber:
+        row.phone_number === null ? null : String(row.phone_number)
     }))
   });
 }
@@ -171,6 +189,7 @@ export async function listConversations(
     sql: `SELECT c.id, c.created_at AS createdAt,
                  partner.id AS partnerId, partner.name AS partnerName,
                  partner.email AS partnerEmail,
+                 partner.phone_number AS partnerPhoneNumber,
                  (SELECT m.id FROM messages m
                   WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
                  (SELECT m.content FROM messages m
@@ -195,7 +214,11 @@ export async function listConversations(
     createdAt: String(row.createdAt),
     partnerId: Number(row.partnerId),
     partnerName: String(row.partnerName),
-    partnerEmail: String(row.partnerEmail),
+    partnerEmail: row.partnerEmail === null ? null : String(row.partnerEmail),
+    partnerPhoneNumber:
+      row.partnerPhoneNumber === null
+        ? null
+        : String(row.partnerPhoneNumber),
     lastId: row.lastId === null ? null : Number(row.lastId),
     lastContent: row.lastContent === null ? null : String(row.lastContent),
     lastCreatedAt: row.lastCreatedAt === null ? null : String(row.lastCreatedAt),
@@ -209,7 +232,8 @@ export async function listConversations(
       partner: {
         id: record.partnerId,
         name: record.partnerName,
-        email: record.partnerEmail
+        email: record.partnerEmail,
+        phoneNumber: record.partnerPhoneNumber
       },
       lastMessage:
         record.lastId === null

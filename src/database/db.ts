@@ -6,14 +6,17 @@ export const db = createClient({
   authToken: env.tursoAuthToken
 });
 
+const usersTable = `CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 60),
+  email TEXT COLLATE NOCASE UNIQUE,
+  phone_number TEXT UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK(email IS NOT NULL OR phone_number IS NOT NULL)
+)`;
+
 const schema = [
-  `CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 60),
-    email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    password_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-  )`,
   `CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     direct_key TEXT UNIQUE,
@@ -63,17 +66,59 @@ const schema = [
     ON messages(media_key) WHERE media_key IS NOT NULL`
 ];
 
+async function ensureUsersTable(): Promise<void> {
+  const result = await db.execute("PRAGMA table_info(users)");
+  if (result.rows.length === 0) {
+    await db.execute(usersTable);
+    return;
+  }
+
+  const emailColumn = result.rows.find((column) => column.name === "email");
+  const phoneColumn = result.rows.find(
+    (column) => column.name === "phone_number"
+  );
+  if (!emailColumn) {
+    throw new Error("Cannot migrate users table: email column is missing");
+  }
+  if (phoneColumn && Number(emailColumn.notnull) === 0) {
+    return;
+  }
+
+  const phoneValue = phoneColumn ? "phone_number" : "NULL";
+  await db.execute("PRAGMA foreign_keys = OFF");
+  await db.execute("PRAGMA legacy_alter_table = ON");
+  try {
+    await db.batch(
+      [
+        "ALTER TABLE users RENAME TO users_before_phone_migration",
+        usersTable,
+        `INSERT INTO users
+           (id, name, email, phone_number, password_hash, created_at)
+         SELECT id, name, email, ${phoneValue}, password_hash, created_at
+         FROM users_before_phone_migration`,
+        "DROP TABLE users_before_phone_migration"
+      ],
+      "write"
+    );
+  } finally {
+    await db.execute("PRAGMA legacy_alter_table = OFF");
+    await db.execute("PRAGMA foreign_keys = ON");
+  }
+}
+
 let initialization: Promise<void> | undefined;
 
 export function initializeDatabase(): Promise<void> {
   if (!initialization) {
-    initialization = db.batch(schema, "write").then(
+    initialization = ensureUsersTable()
+      .then(() => db.batch(schema, "write"))
+      .then(
       () => undefined,
       (error: unknown) => {
         initialization = undefined;
         throw error;
       }
-    );
+      );
   }
   return initialization;
 }
