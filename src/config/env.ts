@@ -8,7 +8,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   DATABASE_PATH: z.string().trim().min(1).optional(),
-  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters").optional(),
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   CORS_ORIGIN: z.string().optional(),
   SEED_USER_NAME: z.string().trim().min(1).max(60).optional(),
   SEED_USER_EMAIL: z.string().email().max(254).optional(),
@@ -47,9 +47,7 @@ export const env = {
         ? "/tmp/chatly/chatly.db"
         : path.resolve(__dirname, "../../data/chatly.db"))
   ),
-  jwtSecret:
-    parsed.data.JWT_SECRET ??
-    "chatly-vercel-ephemeral-development-secret-32chars",
+  jwtSecret: parsed.data.JWT_SECRET,
   corsOrigins:
     parsed.data.CORS_ORIGIN === undefined
       ? parsed.data.NODE_ENV === "production"

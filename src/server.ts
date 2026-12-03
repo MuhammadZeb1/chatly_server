@@ -34,7 +34,7 @@ app.set("io", io);
 
 attachSocketHandlers(io);
 
-app.get("/health", (_req, res) => {
+app.get(["/health", "/api/health"], (_req, res) => {
   try {
     db.prepare("SELECT 1").get();
     res.json({ status: "ok", database: "sqlite" });
@@ -44,7 +44,7 @@ app.get("/health", (_req, res) => {
   }
 });
 app.use("/api", apiRouter);
-app.get("/", (_req, res) => {
+app.get(["/", "/api"], (_req, res) => {
   res.json({ message: "Welcome to Chatly server!" });
 });
 app.use((_req, res) => {
