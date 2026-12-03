@@ -86,11 +86,11 @@ async function ensureUsersTable(): Promise<void> {
 
   const phoneValue = phoneColumn ? "phone_number" : "NULL";
   await db.execute("PRAGMA foreign_keys = OFF");
-  await db.execute("PRAGMA legacy_alter_table = ON");
   try {
     await db.batch(
       [
-        "ALTER TABLE users RENAME TO users_before_phone_migration",
+        "CREATE TABLE users_before_phone_migration AS SELECT * FROM users",
+        "DROP TABLE users",
         usersTable,
         `INSERT INTO users
            (id, name, email, phone_number, password_hash, created_at)
@@ -101,7 +101,6 @@ async function ensureUsersTable(): Promise<void> {
       "write"
     );
   } finally {
-    await db.execute("PRAGMA legacy_alter_table = OFF");
     await db.execute("PRAGMA foreign_keys = ON");
   }
 }

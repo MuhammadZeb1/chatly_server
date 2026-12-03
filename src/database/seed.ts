@@ -3,19 +3,19 @@ import { env } from "../config/env";
 import { db, initializeDatabase } from "./db";
 
 export async function seedDatabase(): Promise<boolean> {
-  const { seedUserEmail, seedUserName, seedUserPassword } = env;
+  const { seedUserPhoneNumber, seedUserName, seedUserPassword } = env;
 
-  if (!seedUserEmail || !seedUserName || !seedUserPassword) {
+  if (!seedUserPhoneNumber || !seedUserName || !seedUserPassword) {
     return false;
   }
 
   const result = await db.execute({
-    sql: `INSERT INTO users (name, email, password_hash)
+    sql: `INSERT INTO users (name, phone_number, password_hash)
           VALUES (?, ?, ?)
-          ON CONFLICT(email) DO NOTHING`,
+          ON CONFLICT(phone_number) DO NOTHING`,
     args: [
       seedUserName.trim(),
-      seedUserEmail,
+      seedUserPhoneNumber,
       bcrypt.hashSync(seedUserPassword, 12)
     ]
   });

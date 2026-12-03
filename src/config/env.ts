@@ -11,7 +11,13 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   CORS_ORIGIN: z.string().optional(),
   SEED_USER_NAME: z.string().trim().min(1).max(60).optional(),
-  SEED_USER_EMAIL: z.string().email().max(254).optional(),
+  SEED_USER_PHONE_NUMBER: z.string()
+    .trim()
+    .min(8)
+    .max(30)
+    .transform((phoneNumber) => phoneNumber.replace(/[\s().-]/g, ""))
+    .refine((phoneNumber) => /^\+?\d{8,15}$/.test(phoneNumber))
+    .optional(),
   SEED_USER_PASSWORD: z.string().min(8).max(72).refine(
     (password) => Buffer.byteLength(password, "utf8") <= 72,
     "SEED_USER_PASSWORD must be at most 72 bytes"
@@ -19,13 +25,13 @@ const envSchema = z.object({
 }).superRefine((value, context) => {
   const seedValues = [
     value.SEED_USER_NAME,
-    value.SEED_USER_EMAIL,
+    value.SEED_USER_PHONE_NUMBER,
     value.SEED_USER_PASSWORD
   ];
   if (seedValues.some(Boolean) && !seedValues.every(Boolean)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "SEED_USER_NAME, SEED_USER_EMAIL, and SEED_USER_PASSWORD must be set together"
+      message: "SEED_USER_NAME, SEED_USER_PHONE_NUMBER, and SEED_USER_PASSWORD must be set together"
     });
   }
 
@@ -50,6 +56,6 @@ export const env = {
         : ["*"]
       : parsed.data.CORS_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean),
   seedUserName: parsed.data.SEED_USER_NAME,
-  seedUserEmail: parsed.data.SEED_USER_EMAIL?.toLowerCase(),
+  seedUserPhoneNumber: parsed.data.SEED_USER_PHONE_NUMBER,
   seedUserPassword: parsed.data.SEED_USER_PASSWORD
 };

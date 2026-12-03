@@ -20,12 +20,7 @@ import {
 type ConversationRecord = {
   id: number;
   createdAt: string;
-  partner: {
-    id: number;
-    name: string;
-    email: string | null;
-    phoneNumber: string | null;
-  };
+  partner: { id: number; name: string; phoneNumber: string | null };
   lastMessage: null | {
     id: number;
     content: string;
@@ -100,7 +95,6 @@ async function conversationById(
   const result = await db.execute({
     sql: `SELECT c.id, c.created_at AS createdAt,
                  partner.id AS partnerId, partner.name AS partnerName,
-                 partner.email AS partnerEmail,
                  partner.phone_number AS partnerPhoneNumber,
                  (SELECT m.id FROM messages m
                   WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
@@ -131,7 +125,6 @@ async function conversationById(
     partner: {
       id: Number(row.partnerId),
       name: String(row.partnerName),
-      email: row.partnerEmail === null ? null : String(row.partnerEmail),
       phoneNumber:
         row.partnerPhoneNumber === null
           ? null
@@ -159,21 +152,19 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
   const phoneSearch =
     `%${searchParsed.data.replace(/[\s().-]/g, "")}%`;
   const result = await db.execute({
-    sql: `SELECT id, name, email, phone_number FROM users
+    sql: `SELECT id, name, phone_number FROM users
           WHERE id <> ? AND (
             name LIKE ? COLLATE NOCASE
-            OR email LIKE ? COLLATE NOCASE
             OR phone_number LIKE ?
           )
           ORDER BY name COLLATE NOCASE LIMIT 50`,
-    args: [userId, search, search, phoneSearch]
+    args: [userId, search, phoneSearch]
   });
 
   res.json({
     users: result.rows.map((row) => ({
       id: Number(row.id),
       name: String(row.name),
-      email: row.email === null ? null : String(row.email),
       phoneNumber:
         row.phone_number === null ? null : String(row.phone_number)
     }))
@@ -188,7 +179,6 @@ export async function listConversations(
   const result = await db.execute({
     sql: `SELECT c.id, c.created_at AS createdAt,
                  partner.id AS partnerId, partner.name AS partnerName,
-                 partner.email AS partnerEmail,
                  partner.phone_number AS partnerPhoneNumber,
                  (SELECT m.id FROM messages m
                   WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
@@ -214,7 +204,6 @@ export async function listConversations(
     createdAt: String(row.createdAt),
     partnerId: Number(row.partnerId),
     partnerName: String(row.partnerName),
-    partnerEmail: row.partnerEmail === null ? null : String(row.partnerEmail),
     partnerPhoneNumber:
       row.partnerPhoneNumber === null
         ? null
@@ -232,7 +221,6 @@ export async function listConversations(
       partner: {
         id: record.partnerId,
         name: record.partnerName,
-        email: record.partnerEmail,
         phoneNumber: record.partnerPhoneNumber
       },
       lastMessage:
