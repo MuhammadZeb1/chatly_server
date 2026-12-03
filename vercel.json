@@ -1,7 +1,11 @@
 {
   "buildCommand": "npm run build",
   "rewrites": [
-    { "source": "/", "destination": "/api" },
-    { "source": "/health", "destination": "/api/health" }
+    { "source": "/", "destination": "/api?__vercel_path=/" },
+    { "source": "/health", "destination": "/api?__vercel_path=/health" },
+    {
+      "source": "/api/:path*",
+      "destination": "/api?__vercel_path=/api/:path*"
+    }
   ]
 }

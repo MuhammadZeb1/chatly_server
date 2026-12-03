@@ -12,14 +12,12 @@ import { attachSocketHandlers } from "./socket/socketHandler";
 const app = express();
 const httpServer = createServer(app);
 const corsOptions: CorsOptions = {
-  origin: (origin, callback) => {
-    callback(
-      null,
-      !origin || env.corsOrigins.includes("*") || env.corsOrigins.includes(origin)
-    );
-  },
-  methods: ["GET", "POST"]
+  origin: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: true
 };
+
 
 app.disable("x-powered-by");
 app.use(cors(corsOptions));
