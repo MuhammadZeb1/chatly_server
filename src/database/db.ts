@@ -146,15 +146,16 @@ async function addUserColumnIfMissing(
     await db.execute(alterStatement);
   } catch (error) {
     const duplicateColumnMessage = `duplicate column name: ${columnName}`;
+    const message =
+      typeof error === "object" &&
+      error !== null &&
+      "message" in error &&
+      typeof error.message === "string"
+        ? error.message.toLowerCase()
+        : "";
     if (
-      !(error instanceof Error) ||
-      !error.message.toLowerCase().includes(duplicateColumnMessage)
+      !message.includes(duplicateColumnMessage)
     ) {
-      throw error;
-    }
-
-    const refreshed = await db.execute("PRAGMA table_info(users)");
-    if (!refreshed.rows.some((column) => String(column.name) === columnName)) {
       throw error;
     }
   }
