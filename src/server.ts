@@ -101,3 +101,4 @@ if (!process.env.VERCEL) {
 }
 
 export { app, httpServer };
+export default app;
