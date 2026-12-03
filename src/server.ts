@@ -48,6 +48,9 @@ app.use((_req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
 
+app.get("/", (_req, res) => {
+  res.json({ message: "Welcome to Chatly server!" });
+});
 const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
   if (error instanceof HttpError) {
     res.status(error.status).json({ error: error.message });
