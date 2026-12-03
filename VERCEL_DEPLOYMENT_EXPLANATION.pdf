@@ -1,0 +1,196 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 2457 >>
+stream
+BT /F1 10 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 757.0 Tm (CHATLY API - VERCEL DEPLOYMENT EXPLANATION) Tj ET
+BT /F1 17 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 728.0 Tm (What the live checks show) Tj ET
+0.78 0.83 0.90 RG 1 w 50 715 m 562 715 l S
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 692.0 Tm (Checked on 2026-12-03: https://chatly-server-lac.vercel.app) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 672.0 Tm (Observed responses) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 653.0 Tm (- GET / returned HTTP 500 with X-Vercel-Error: FUNCTION_INVOCATION_FAILED.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 638.0 Tm (- GET /health returned HTTP 500 with X-Vercel-Error: FUNCTION_INVOCATION_FAILED.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 623.0 Tm (- GET /api/auth/me returned HTTP 404 with Vercel error NOT_FOUND.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 605.0 Tm (What that means) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 586.0 Tm (The 500 responses mean Vercel routed those requests to a function, but the function failed) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 573.0 Tm (while starting or handling the request. The short response from Vercel does not reveal the) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 560.0 Tm (underlying exception.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 543.0 Tm (The 404 is different: NOT_FOUND is Vercel platform output, not Chatly's Express JSON error.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 530.0 Tm (The request likely did not match a deployed function route. If it reached Chatly without a) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 517.0 Tm (token, this protected endpoint should respond 401 Authentication required.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 497.0 Tm (Conclusion) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 478.0 Tm (This deployment is not ready for the app. There appear to be two issues to investigate: a) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 465.0 Tm (function runtime/startup failure and an API route/deployment mismatch. Only the Vercel) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 452.0 Tm (Function Logs for the exact deployment can identify the 500 root cause.) Tj ET
+0.78 0.83 0.90 RG 0.7 w 50 48 m 562 48 l S
+BT /F1 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 50.0 31.0 Tm (Prepared 2026-12-03 | No secret values included | Page 1 of 5) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 2657 >>
+stream
+BT /F1 10 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 757.0 Tm (CHATLY API - VERCEL DEPLOYMENT EXPLANATION) Tj ET
+BT /F1 17 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 728.0 Tm (Build error and the intended serverless setup) Tj ET
+0.78 0.83 0.90 RG 1 w 50 715 m 562 715 l S
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 689.0 Tm (The build log you shared) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 670.0 Tm (The package build \(npm run build / tsc\) completed, then Vercel separately attempted to compile) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 657.0 Tm (api/index.ts and reported: [BUILD_FAILED] api/index.ts: Emit skipped. These are separate build) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 644.0 Tm (stages; a successful TypeScript project build did not mean Vercel had produced a deployable) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 631.0 Tm (function.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 614.0 Tm (The project tsconfig compiles src/**/*.ts with rootDir set to src. The old API entry was) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 601.0 Tm (api/index.ts, outside that source tree. We changed the function entry to JavaScript so Vercel) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 588.0 Tm (would not need to compile that TypeScript entry a second time.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 568.0 Tm (Current intended routing) Tj ET
+BT /F2 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 58.0 549.0 Tm (api/index.js and api/[...path].js -> ../dist/server app) Tj ET
+BT /F2 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 58.0 534.0 Tm (vercel.json rewrites / to /api and /health to /api/health) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 519.0 Tm (The catch-all function is intended to receive /api/... requests. The Express app exports a) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 506.0 Tm (handler; it only calls listen\(\) for local Node execution.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 489.0 Tm (Local checks passed for npm run build, mobile type-check, and simulated Express requests.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 476.0 Tm (These checks do not prove that the current Vercel deployment contains these files or settings.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 463.0 Tm (The live 404 suggests that the deployed routing may be stale or its project root may not) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 450.0 Tm (include the catch-all file.) Tj ET
+0.78 0.83 0.90 RG 0.7 w 50 48 m 562 48 l S
+BT /F1 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 50.0 31.0 Tm (Prepared 2026-12-03 | No secret values included | Page 2 of 5) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 3163 >>
+stream
+BT /F1 10 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 757.0 Tm (CHATLY API - VERCEL DEPLOYMENT EXPLANATION) Tj ET
+BT /F1 17 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 728.0 Tm (Vercel project settings and environment) Tj ET
+0.78 0.83 0.90 RG 1 w 50 715 m 562 715 l S
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 689.0 Tm (1. Confirm the deployment source) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 670.0 Tm (- Open the latest Production deployment and confirm its commit includes api/index.js,) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 657.0 Tm (     api/[...path].js, vercel.json, src/server.ts, and src/config/env.ts.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 642.0 Tm (- The project Root Directory must be the folder containing package.json, vercel.json,) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 629.0 Tm (     api/, and src/. The shared build log cloned the chatly_server repository; if that) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 616.0 Tm (     repository itself is the project, the root should generally be ./, not an extra) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 603.0 Tm (     chatly_server subfolder.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 585.0 Tm (2. Confirm build/runtime settings) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 566.0 Tm (- Build command: npm run build. Leave the output directory unset; this is a Node API, not) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 553.0 Tm (     a static site.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 538.0 Tm (- Use Node.js 24 or another supported runtime that includes node:sqlite. package.json) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 525.0 Tm (     currently requests Node >=24.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 507.0 Tm (3. Configure required environment variables) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 488.0 Tm (The server validates JWT_SECRET at startup and requires at least 32 characters. Add a strong,) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 475.0 Tm (private value under Vercel Project Settings -> Environment Variables for Production, then) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 462.0 Tm (redeploy. Do not paste it into chat or put it in source control.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 445.0 Tm (A local .env file is not automatically transferred from your computer to Vercel. The) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 432.0 Tm (repository ignores .env files; Vercel environment variables must be configured in the project) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 419.0 Tm (dashboard. The PDF deliberately contains no secret values.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 402.0 Tm (CORS_ORIGIN may need the exact allowed browser origin if using the web app. Native mobile) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 389.0 Tm (requests commonly have no browser Origin header.) Tj ET
+0.78 0.83 0.90 RG 0.7 w 50 48 m 562 48 l S
+BT /F1 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 50.0 31.0 Tm (Prepared 2026-12-03 | No secret values included | Page 3 of 5) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 3129 >>
+stream
+BT /F1 10 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 757.0 Tm (CHATLY API - VERCEL DEPLOYMENT EXPLANATION) Tj ET
+BT /F1 17 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 728.0 Tm (Important product limitations without a cloud database) Tj ET
+0.78 0.83 0.90 RG 1 w 50 715 m 562 715 l S
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 689.0 Tm (SQLite on Vercel is temporary) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 670.0 Tm (In production, the code defaults SQLite to /tmp/chatly/chatly.db. Vercel function storage is) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 657.0 Tm (ephemeral and function instances can be separate. Accounts, conversations, and messages may) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 644.0 Tm (disappear on a cold start, redeploy, or instance replacement, and different instances may not) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 631.0 Tm (see the same database.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 614.0 Tm (This can be acceptable for a disposable demo, but not dependable chat data. Avoid sending) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 601.0 Tm (real/private conversations until persistence is solved.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 581.0 Tm (Media uploads are temporary too) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 562.0 Tm (Uploads are first held in memory and then written under the server data directory. On Vercel) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 549.0 Tm (that storage is also temporary and not shared reliably across instances.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 529.0 Tm (Socket.IO is not served by this Vercel function) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 510.0 Tm (The server attaches Socket.IO to a Node HTTP server, but the Vercel function exports only the) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 497.0 Tm (Express app and does not keep a listening HTTP server alive. Vercel Functions are) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 484.0 Tm (request/response functions, not a reliable host for persistent WebSocket connections. Real-) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 471.0 Tm (time updates may fail even when ordinary REST endpoints work.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 451.0 Tm (If you do not want a cloud database) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 432.0 Tm (For persistent SQLite data and Socket.IO without a managed database, use a long-running Node) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 419.0 Tm (server on a VPS or host with a persistent attached disk. Keep SQLite and media on that disk) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 406.0 Tm (and back them up. On Vercel, treat this SQLite implementation as temporary/demo-only; use) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 393.0 Tm (polling instead of Socket.IO if you still want Vercel for REST.) Tj ET
+0.78 0.83 0.90 RG 0.7 w 50 48 m 562 48 l S
+BT /F1 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 50.0 31.0 Tm (Prepared 2026-12-03 | No secret values included | Page 4 of 5) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 3186 >>
+stream
+BT /F1 10 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 757.0 Tm (CHATLY API - VERCEL DEPLOYMENT EXPLANATION) Tj ET
+BT /F1 17 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 728.0 Tm (Redeploy checklist and success criteria) Tj ET
+0.78 0.83 0.90 RG 1 w 50 715 m 562 715 l S
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 689.0 Tm (Do these in order) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 670.0 Tm (- Push the Vercel-compatible code to the Git branch connected to the project.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 655.0 Tm (- Verify Root Directory and build command as described above.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 640.0 Tm (- Set JWT_SECRET in Vercel Production environment variables. Never share the value.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 625.0 Tm (- Redeploy the latest commit. Open that deployment's Runtime Logs / Functions logs and) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 612.0 Tm (     inspect the first exception if it returns 500.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 597.0 Tm (- Confirm the deployment domain shown by Vercel is the same domain configured in the) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 54.0 584.0 Tm (     mobile app.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 566.0 Tm (Expected responses after a successful deployment) Tj ET
+BT /F2 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 58.0 547.0 Tm (GET /                 -> 200, welcome JSON) Tj ET
+BT /F2 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 58.0 532.0 Tm (GET /health           -> 200, {"status":"ok","database":"sqlite"}) Tj ET
+BT /F2 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 58.0 517.0 Tm (GET /api/auth/me      -> 401 without a bearer token) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 502.0 Tm (The 401 is expected for an unauthenticated request and proves the protected route reached) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 489.0 Tm (Express. A Vercel NOT_FOUND means route matching is still wrong; FUNCTION_INVOCATION_FAILED) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 476.0 Tm (means inspect runtime logs for the startup exception.) Tj ET
+BT /F1 11 Tf 0.100 0.300 0.550 rg 1 0 0 1 50.0 456.0 Tm (Mobile app URL) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 437.0 Tm (The last workspace value set earlier was chatly-server-seven.vercel.app. If lac becomes the) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 424.0 Tm (working deployment, change mobile/.env to EXPO_PUBLIC_API_URL=https://chatly-server-) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 411.0 Tm (lac.vercel.app and restart Expo with npx expo start --clear.) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 394.0 Tm (Current verdict: chatly-server-lac.vercel.app was not working at the time checked. The exact) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 381.0 Tm (runtime cause is not knowable from the public 500 response alone; Vercel Function Logs are) Tj ET
+BT /F1 9 Tf 0.120 0.150 0.200 rg 1 0 0 1 50.0 368.0 Tm (required.) Tj ET
+0.78 0.83 0.90 RG 0.7 w 50 48 m 562 48 l S
+BT /F1 8 Tf 0.320 0.360 0.420 rg 1 0 0 1 50.0 31.0 Tm (Prepared 2026-12-03 | No secret values included | Page 5 of 5) Tj ET
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000141 00000 n 
+0000000238 00000 n 
+0000000333 00000 n 
+0000000469 00000 n 
+0000002977 00000 n 
+0000003113 00000 n 
+0000005821 00000 n 
+0000005958 00000 n 
+0000009173 00000 n 
+0000009311 00000 n 
+0000012492 00000 n 
+0000012630 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+15868
+%%EOF

@@ -1,5 +1,4 @@
 import dotenv from "dotenv";
-import path from "node:path";
 import { z } from "zod";
 
 dotenv.config();
@@ -7,7 +6,8 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  DATABASE_PATH: z.string().trim().min(1).optional(),
+  TURSO_DATABASE_URL: z.string().trim().min(1, "TURSO_DATABASE_URL is required"),
+  TURSO_AUTH_TOKEN: z.string().trim().min(1, "TURSO_AUTH_TOKEN is required"),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   CORS_ORIGIN: z.string().optional(),
   SEED_USER_NAME: z.string().trim().min(1).max(60).optional(),
@@ -29,7 +29,6 @@ const envSchema = z.object({
     });
   }
 
-  // Vercel storage is ephemeral. DATABASE_PATH defaults to /tmp in production.
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -41,12 +40,8 @@ if (!parsed.success) {
 export const env = {
   nodeEnv: parsed.data.NODE_ENV,
   port: parsed.data.PORT,
-  databasePath: path.resolve(
-    parsed.data.DATABASE_PATH ??
-      (parsed.data.NODE_ENV === "production"
-        ? "/tmp/chatly/chatly.db"
-        : path.resolve(__dirname, "../../data/chatly.db"))
-  ),
+  tursoDatabaseUrl: parsed.data.TURSO_DATABASE_URL,
+  tursoAuthToken: parsed.data.TURSO_AUTH_TOKEN,
   jwtSecret: parsed.data.JWT_SECRET,
   corsOrigins:
     parsed.data.CORS_ORIGIN === undefined

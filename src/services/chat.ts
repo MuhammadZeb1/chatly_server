@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { dataDirectory, db } from "../database/db";
+import { db } from "../database/db";
 import { HttpError } from "../errors";
 
 export type MessageType = "text" | "image" | "voice" | "location";
@@ -25,31 +23,47 @@ export type NewChatMessage =
   | { type: "voice"; mediaKey: string; mimeType: string }
   | { type: "location"; latitude: number; longitude: number };
 
-export const mediaDirectory = path.join(dataDirectory, "media");
-fs.mkdirSync(mediaDirectory, { recursive: true });
+type MessageRecord = {
+  id: number;
+  conversationId: number;
+  senderId: number;
+  senderName: string;
+  content: string;
+  createdAt: string;
+  type: MessageType;
+  mediaKey: string | null;
+  mimeType: string | null;
+  latitude: number | null;
+  longitude: number | null;
+};
 
-export function isConversationMember(conversationId: number, userId: number): boolean {
-  return Boolean(
-    db
-      .prepare(
-        "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?"
-      )
-      .get(conversationId, userId)
-  );
+export async function isConversationMember(
+  conversationId: number,
+  userId: number
+): Promise<boolean> {
+  const result = await db.execute({
+    sql: `SELECT 1 FROM conversation_members
+          WHERE conversation_id = ? AND user_id = ?`,
+    args: [conversationId, userId]
+  });
+  return result.rows.length > 0;
 }
 
-export function assertConversationMember(conversationId: number, userId: number): void {
-  if (!isConversationMember(conversationId, userId)) {
+export async function assertConversationMember(
+  conversationId: number,
+  userId: number
+): Promise<void> {
+  if (!(await isConversationMember(conversationId, userId))) {
     throw new HttpError(404, "Conversation not found");
   }
 }
 
-export function createMessage(
+export async function createMessage(
   conversationId: number,
   senderId: number,
   input: NewChatMessage
-): ChatMessage {
-  assertConversationMember(conversationId, senderId);
+): Promise<ChatMessage> {
+  await assertConversationMember(conversationId, senderId);
 
   const content =
     input.type === "text"
@@ -59,23 +73,19 @@ export function createMessage(
         : input.type === "voice"
           ? "Voice message"
           : "Shared a location";
-  const mediaKey = input.type === "image" || input.type === "voice"
-    ? input.mediaKey
-    : null;
-  const mimeType = input.type === "image" || input.type === "voice"
-    ? input.mimeType
-    : null;
+  const mediaKey =
+    input.type === "image" || input.type === "voice" ? input.mediaKey : null;
+  const mimeType =
+    input.type === "image" || input.type === "voice" ? input.mimeType : null;
   const latitude = input.type === "location" ? input.latitude : null;
   const longitude = input.type === "location" ? input.longitude : null;
 
-  const result = db
-    .prepare(
-      `INSERT INTO messages
-         (conversation_id, sender_id, content, message_type, media_key, mime_type,
-          latitude, longitude)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
+  const inserted = await db.execute({
+    sql: `INSERT INTO messages
+            (conversation_id, sender_id, content, message_type, media_key, mime_type,
+             latitude, longitude)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
       conversationId,
       senderId,
       content,
@@ -84,38 +94,42 @@ export function createMessage(
       mimeType,
       latitude,
       longitude
-    );
+    ]
+  });
 
-  const record = db
-    .prepare(
-      `SELECT m.id, m.conversation_id AS conversationId,
-              m.sender_id AS senderId, u.name AS senderName, m.content,
-              m.created_at AS createdAt, m.message_type AS type,
-              m.media_key AS mediaKey, m.mime_type AS mimeType,
-              m.latitude, m.longitude
-       FROM messages m
-       JOIN users u ON u.id = m.sender_id
-       WHERE m.id = ?`
-    )
-    .get(Number(result.lastInsertRowid)) as
-    | {
-        id: number;
-        conversationId: number;
-        senderId: number;
-        senderName: string;
-        content: string;
-        createdAt: string;
-        type: MessageType;
-        mediaKey: string | null;
-        mimeType: string | null;
-        latitude: number | null;
-        longitude: number | null;
-      }
-    | undefined;
+  if (inserted.lastInsertRowid === undefined) {
+    throw new Error("Saved message did not return an ID");
+  }
 
-  if (!record) {
+  const selected = await db.execute({
+    sql: `SELECT m.id, m.conversation_id AS conversationId,
+                 m.sender_id AS senderId, u.name AS senderName, m.content,
+                 m.created_at AS createdAt, m.message_type AS type,
+                 m.media_key AS mediaKey, m.mime_type AS mimeType,
+                 m.latitude, m.longitude
+          FROM messages m
+          JOIN users u ON u.id = m.sender_id
+          WHERE m.id = ?`,
+    args: [Number(inserted.lastInsertRowid)]
+  });
+  const row = selected.rows[0];
+  if (!row) {
     throw new Error("Saved message could not be loaded");
   }
+
+  const record: MessageRecord = {
+    id: Number(row.id),
+    conversationId: Number(row.conversationId),
+    senderId: Number(row.senderId),
+    senderName: String(row.senderName),
+    content: String(row.content),
+    createdAt: String(row.createdAt),
+    type: String(row.type) as MessageType,
+    mediaKey: row.mediaKey === null ? null : String(row.mediaKey),
+    mimeType: row.mimeType === null ? null : String(row.mimeType),
+    latitude: row.latitude === null ? null : Number(row.latitude),
+    longitude: row.longitude === null ? null : Number(row.longitude)
+  };
 
   return {
     id: record.id,
@@ -132,14 +146,48 @@ export function createMessage(
   };
 }
 
-export function getMediaRecord(mediaKey: string):
-  | { conversationId: number; mimeType: string }
-  | undefined {
-  return db
-    .prepare(
-      "SELECT conversation_id AS conversationId, mime_type AS mimeType FROM messages WHERE media_key = ?"
-    )
-    .get(mediaKey) as { conversationId: number; mimeType: string } | undefined;
+export async function saveMedia(
+  mediaKey: string,
+  conversationId: number,
+  mimeType: string,
+  content: Uint8Array
+): Promise<void> {
+  await db.execute({
+    sql: `INSERT INTO media (media_key, conversation_id, mime_type, content)
+          VALUES (?, ?, ?, ?)`,
+    args: [mediaKey, conversationId, mimeType, content]
+  });
+}
+
+export async function deleteMedia(mediaKey: string): Promise<void> {
+  await db.execute({
+    sql: "DELETE FROM media WHERE media_key = ?",
+    args: [mediaKey]
+  });
+}
+
+export async function getMediaRecord(mediaKey: string): Promise<{
+  conversationId: number;
+  mimeType: string;
+  content: ArrayBuffer;
+} | undefined> {
+  const result = await db.execute({
+    sql: `SELECT conversation_id AS conversationId, mime_type AS mimeType, content
+          FROM media WHERE media_key = ?`,
+    args: [mediaKey]
+  });
+  const row = result.rows[0];
+  if (!row) {
+    return undefined;
+  }
+  if (!(row.content instanceof ArrayBuffer)) {
+    throw new Error("Stored media has an invalid binary representation");
+  }
+  return {
+    conversationId: Number(row.conversationId),
+    mimeType: String(row.mimeType),
+    content: row.content
+  };
 }
 
 export function conversationRoom(conversationId: number): string {

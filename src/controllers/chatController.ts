@@ -1,19 +1,19 @@
-import fs from "node:fs";
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import multer from "multer";
 import type { Request, Response } from "express";
 import type { RequestHandler } from "express";
 import type { Server } from "socket.io";
 import { z } from "zod";
-import { db, inTransaction } from "../database/db";
+import { db } from "../database/db";
 import { HttpError } from "../errors";
 import {
   assertConversationMember,
   conversationRoom,
   createMessage,
   getMediaRecord,
-  mediaDirectory,
+  deleteMedia,
+  saveMedia,
+  type ChatMessage,
   type MessageType
 } from "../services/chat";
 
@@ -88,67 +88,57 @@ function authenticatedUserId(req: Request): number {
   return req.userId;
 }
 
-function conversationById(conversationId: number, userId: number): ConversationRecord {
-  const record = db
-    .prepare(
-      `SELECT c.id, c.created_at AS createdAt,
-              partner.id AS partnerId, partner.name AS partnerName,
-              partner.email AS partnerEmail,
-              (SELECT m.id FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
-              (SELECT m.content FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastContent,
-              (SELECT m.created_at FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastCreatedAt,
-              (SELECT m.sender_id FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastSenderId
-       FROM conversations c
-       JOIN conversation_members mine
-         ON mine.conversation_id = c.id AND mine.user_id = ?
-       JOIN conversation_members theirs
-         ON theirs.conversation_id = c.id AND theirs.user_id <> mine.user_id
-       JOIN users partner ON partner.id = theirs.user_id
-       WHERE c.id = ?`
-    )
-    .get(userId, conversationId) as
-    | {
-        id: number;
-        createdAt: string;
-        partnerId: number;
-        partnerName: string;
-        partnerEmail: string;
-        lastId: number | null;
-        lastContent: string | null;
-        lastCreatedAt: string | null;
-        lastSenderId: number | null;
-      }
-    | undefined;
-
-  if (!record) {
+async function conversationById(
+  conversationId: number,
+  userId: number
+): Promise<ConversationRecord> {
+  const result = await db.execute({
+    sql: `SELECT c.id, c.created_at AS createdAt,
+                 partner.id AS partnerId, partner.name AS partnerName,
+                 partner.email AS partnerEmail,
+                 (SELECT m.id FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
+                 (SELECT m.content FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastContent,
+                 (SELECT m.created_at FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastCreatedAt,
+                 (SELECT m.sender_id FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastSenderId
+          FROM conversations c
+          JOIN conversation_members mine
+            ON mine.conversation_id = c.id AND mine.user_id = ?
+          JOIN conversation_members theirs
+            ON theirs.conversation_id = c.id AND theirs.user_id <> mine.user_id
+          JOIN users partner ON partner.id = theirs.user_id
+          WHERE c.id = ?`,
+    args: [userId, conversationId]
+  });
+  const row = result.rows[0];
+  if (!row) {
     throw new HttpError(404, "Conversation not found");
   }
 
+  const lastId = row.lastId === null ? null : Number(row.lastId);
   return {
-    id: record.id,
-    createdAt: record.createdAt,
+    id: Number(row.id),
+    createdAt: String(row.createdAt),
     partner: {
-      id: record.partnerId,
-      name: record.partnerName,
-      email: record.partnerEmail
+      id: Number(row.partnerId),
+      name: String(row.partnerName),
+      email: String(row.partnerEmail)
     },
-    lastMessage:
-      record.lastId === null
-        ? null
-        : {
-            id: record.lastId,
-            content: record.lastContent as string,
-            createdAt: record.lastCreatedAt as string,
-            senderId: record.lastSenderId as number
-          }
+    lastMessage: lastId === null
+      ? null
+      : {
+          id: lastId,
+          content: String(row.lastContent),
+          createdAt: String(row.lastCreatedAt),
+          senderId: Number(row.lastSenderId)
+        }
   };
 }
 
-export function listUsers(req: Request, res: Response): void {
+export async function listUsers(req: Request, res: Response): Promise<void> {
   const userId = authenticatedUserId(req);
   const searchParsed = z.string().trim().max(100).safeParse(req.query.search ?? "");
   if (!searchParsed.success) {
@@ -156,53 +146,61 @@ export function listUsers(req: Request, res: Response): void {
   }
 
   const search = `%${searchParsed.data}%`;
-  const users = db
-    .prepare(
-      `SELECT id, name, email FROM users
-       WHERE id <> ? AND (name LIKE ? COLLATE NOCASE OR email LIKE ? COLLATE NOCASE)
-       ORDER BY name COLLATE NOCASE LIMIT 50`
-    )
-    .all(userId, search, search);
+  const result = await db.execute({
+    sql: `SELECT id, name, email FROM users
+          WHERE id <> ? AND (name LIKE ? COLLATE NOCASE OR email LIKE ? COLLATE NOCASE)
+          ORDER BY name COLLATE NOCASE LIMIT 50`,
+    args: [userId, search, search]
+  });
 
-  res.json({ users });
+  res.json({
+    users: result.rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      email: String(row.email)
+    }))
+  });
 }
 
-export function listConversations(req: Request, res: Response): void {
+export async function listConversations(
+  req: Request,
+  res: Response
+): Promise<void> {
   const userId = authenticatedUserId(req);
-  const conversations = db
-    .prepare(
-      `SELECT c.id, c.created_at AS createdAt,
-              partner.id AS partnerId, partner.name AS partnerName,
-              partner.email AS partnerEmail,
-              (SELECT m.id FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
-              (SELECT m.content FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastContent,
-              (SELECT m.created_at FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastCreatedAt,
-              (SELECT m.sender_id FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastSenderId
-       FROM conversations c
-       JOIN conversation_members mine
-         ON mine.conversation_id = c.id AND mine.user_id = ?
-       JOIN conversation_members theirs
-         ON theirs.conversation_id = c.id AND theirs.user_id <> mine.user_id
-       JOIN users partner ON partner.id = theirs.user_id
-       ORDER BY COALESCE(
-         (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id), c.id
-       ) DESC`
-    )
-    .all(userId) as Array<{
-      id: number;
-      createdAt: string;
-      partnerId: number;
-      partnerName: string;
-      partnerEmail: string;
-      lastId: number | null;
-      lastContent: string | null;
-      lastCreatedAt: string | null;
-      lastSenderId: number | null;
-    }>;
+  const result = await db.execute({
+    sql: `SELECT c.id, c.created_at AS createdAt,
+                 partner.id AS partnerId, partner.name AS partnerName,
+                 partner.email AS partnerEmail,
+                 (SELECT m.id FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
+                 (SELECT m.content FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastContent,
+                 (SELECT m.created_at FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastCreatedAt,
+                 (SELECT m.sender_id FROM messages m
+                  WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastSenderId
+          FROM conversations c
+          JOIN conversation_members mine
+            ON mine.conversation_id = c.id AND mine.user_id = ?
+          JOIN conversation_members theirs
+            ON theirs.conversation_id = c.id AND theirs.user_id <> mine.user_id
+          JOIN users partner ON partner.id = theirs.user_id
+          ORDER BY COALESCE(
+            (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id), c.id
+          ) DESC`,
+    args: [userId]
+  });
+  const conversations = result.rows.map((row) => ({
+    id: Number(row.id),
+    createdAt: String(row.createdAt),
+    partnerId: Number(row.partnerId),
+    partnerName: String(row.partnerName),
+    partnerEmail: String(row.partnerEmail),
+    lastId: row.lastId === null ? null : Number(row.lastId),
+    lastContent: row.lastContent === null ? null : String(row.lastContent),
+    lastCreatedAt: row.lastCreatedAt === null ? null : String(row.lastCreatedAt),
+    lastSenderId: row.lastSenderId === null ? null : Number(row.lastSenderId)
+  }));
 
   res.json({
     conversations: conversations.map((record) => ({
@@ -226,7 +224,10 @@ export function listConversations(req: Request, res: Response): void {
   });
 }
 
-export function createConversation(req: Request, res: Response): void {
+export async function createConversation(
+  req: Request,
+  res: Response
+): Promise<void> {
   const userId = authenticatedUserId(req);
   const parsed = conversationSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -237,36 +238,53 @@ export function createConversation(req: Request, res: Response): void {
   if (partnerId === userId) {
     throw new HttpError(400, "You cannot start a conversation with yourself");
   }
-  if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(partnerId)) {
+  const partner = await db.execute({
+    sql: "SELECT 1 FROM users WHERE id = ?",
+    args: [partnerId]
+  });
+  if (partner.rows.length === 0) {
     throw new HttpError(404, "User not found");
   }
 
   const directKey = [userId, partnerId].sort((a, b) => a - b).join(":");
-  let conversationId = (
-    db.prepare("SELECT id FROM conversations WHERE direct_key = ?").get(directKey) as
-      | { id: number }
-      | undefined
-  )?.id;
+  const existing = await db.execute({
+    sql: "SELECT id FROM conversations WHERE direct_key = ?",
+    args: [directKey]
+  });
+  let conversationId = existing.rows[0] ? Number(existing.rows[0].id) : undefined;
 
   if (!conversationId) {
-    conversationId = inTransaction(() => {
-      const result = db
-        .prepare("INSERT INTO conversations (direct_key) VALUES (?)")
-        .run(directKey);
-      const id = Number(result.lastInsertRowid);
-      const addMember = db.prepare(
-        "INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?)"
-      );
-      addMember.run(id, userId);
-      addMember.run(id, partnerId);
-      return id;
-    });
+    const transaction = await db.transaction("write");
+    try {
+      const inserted = await transaction.execute({
+        sql: "INSERT INTO conversations (direct_key) VALUES (?)",
+        args: [directKey]
+      });
+      if (inserted.lastInsertRowid === undefined) {
+        throw new Error("Conversation insert did not return an ID");
+      }
+      conversationId = Number(inserted.lastInsertRowid);
+      await transaction.execute({
+        sql: "INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?)",
+        args: [conversationId, userId]
+      });
+      await transaction.execute({
+        sql: "INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?)",
+        args: [conversationId, partnerId]
+      });
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
   }
 
-  res.status(201).json({ conversation: conversationById(conversationId, userId) });
+  res.status(201).json({
+    conversation: await conversationById(conversationId, userId)
+  });
 }
 
-export function listMessages(req: Request, res: Response): void {
+export async function listMessages(req: Request, res: Response): Promise<void> {
   const userId = authenticatedUserId(req);
   const parsedId = userIdSchema.safeParse(req.params.conversationId);
   const query = messageQuerySchema.safeParse(req.query);
@@ -275,7 +293,7 @@ export function listMessages(req: Request, res: Response): void {
   }
 
   const conversationId = parsedId.data;
-  assertConversationMember(conversationId, userId);
+  await assertConversationMember(conversationId, userId);
   const { limit, before } = query.data;
   const selectMessages = `SELECT m.id, m.conversation_id AS conversationId,
                                  m.sender_id AS senderId, u.name AS senderName,
@@ -284,43 +302,38 @@ export function listMessages(req: Request, res: Response): void {
                                  m.mime_type AS mimeType, m.latitude, m.longitude
                           FROM messages m JOIN users u ON u.id = m.sender_id
                           WHERE m.conversation_id = ?`;
-  const records = (before
-    ? db
-        .prepare(`${selectMessages} AND m.id < ? ORDER BY m.id DESC LIMIT ?`)
-        .all(conversationId, before, limit)
-    : db
-        .prepare(`${selectMessages} ORDER BY m.id DESC LIMIT ?`)
-        .all(conversationId, limit)) as Array<{
-    id: number;
-    conversationId: number;
-    senderId: number;
-    senderName: string;
-    content: string;
-    createdAt: string;
-    type: MessageType;
-    mediaKey: string | null;
-    mimeType: string | null;
-    latitude: number | null;
-    longitude: number | null;
-  }>;
+  const result = await db.execute({
+    sql: before
+      ? `${selectMessages} AND m.id < ? ORDER BY m.id DESC LIMIT ?`
+      : `${selectMessages} ORDER BY m.id DESC LIMIT ?`,
+    args: before
+      ? [conversationId, before, limit]
+      : [conversationId, limit]
+  });
 
-  const messages = records.reverse().map((record) => ({
-    id: record.id,
-    conversationId: record.conversationId,
-    senderId: record.senderId,
-    senderName: record.senderName,
-    content: record.content,
-    createdAt: record.createdAt,
-    type: record.type,
-    ...(record.mediaKey ? { mediaUrl: `/api/media/${record.mediaKey}` } : {}),
-    ...(record.mimeType ? { mimeType: record.mimeType } : {}),
-    ...(record.latitude !== null ? { latitude: record.latitude } : {}),
-    ...(record.longitude !== null ? { longitude: record.longitude } : {})
-  }));
+  const messages = result.rows.reverse().map((row) => {
+    const mediaKey = row.mediaKey === null ? null : String(row.mediaKey);
+    const mimeType = row.mimeType === null ? null : String(row.mimeType);
+    const latitude = row.latitude === null ? null : Number(row.latitude);
+    const longitude = row.longitude === null ? null : Number(row.longitude);
+    return {
+      id: Number(row.id),
+      conversationId: Number(row.conversationId),
+      senderId: Number(row.senderId),
+      senderName: String(row.senderName),
+      content: String(row.content),
+      createdAt: String(row.createdAt),
+      type: String(row.type) as MessageType,
+      ...(mediaKey ? { mediaUrl: `/api/media/${mediaKey}` } : {}),
+      ...(mimeType ? { mimeType } : {}),
+      ...(latitude !== null ? { latitude } : {}),
+      ...(longitude !== null ? { longitude } : {})
+    };
+  });
   res.json({ messages });
 }
 
-export function sendMessage(req: Request, res: Response): void {
+export async function sendMessage(req: Request, res: Response): Promise<void> {
   const userId = authenticatedUserId(req);
   const parsedId = userIdSchema.safeParse(req.params.conversationId);
   const parsedMessage = messageSchema.safeParse(req.body);
@@ -337,7 +350,7 @@ export function sendMessage(req: Request, res: Response): void {
     parsedMessage.data.type === "location"
         ? parsedMessage.data
         : { type: "text" as const, content: parsedMessage.data.content };
-  const message = createMessage(parsedId.data, userId, input);
+  const message = await createMessage(parsedId.data, userId, input);
   const io = req.app.get("io") as Server | undefined;
   io?.to(conversationRoom(parsedId.data)).emit("message:new", message);
   res.status(201).json({ message });
@@ -388,7 +401,10 @@ function mediaSignatureMatches(
   return false;
 }
 
-export function sendMediaMessage(req: Request, res: Response): void {
+export async function sendMediaMessage(
+  req: Request,
+  res: Response
+): Promise<void> {
   const userId = authenticatedUserId(req);
   const parsedId = userIdSchema.safeParse(req.params.conversationId);
   const parsedKind = mediaKindSchema.safeParse(req.body.type);
@@ -402,7 +418,7 @@ export function sendMediaMessage(req: Request, res: Response): void {
   const conversationId = parsedId.data;
   const { buffer, mimetype, size } = req.file;
   const kind = parsedKind.data;
-  assertConversationMember(conversationId, userId);
+  await assertConversationMember(conversationId, userId);
 
   const allowedMimeTypes =
     kind === "image"
@@ -416,24 +432,23 @@ export function sendMediaMessage(req: Request, res: Response): void {
   }
 
   const mediaKey = randomUUID();
-  const mediaPath = path.join(mediaDirectory, mediaKey);
-  fs.writeFileSync(mediaPath, buffer, { flag: "wx" });
+  await saveMedia(mediaKey, conversationId, mimetype, buffer);
 
-  let message;
+  let message: ChatMessage;
   try {
-    message = createMessage(conversationId, userId, {
+    message = await createMessage(conversationId, userId, {
         type: kind,
         mediaKey,
         mimeType: mimetype
     });
   } catch (error) {
     try {
-        fs.unlinkSync(mediaPath);
+      await deleteMedia(mediaKey);
     } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          "Media message failed and its uploaded file could not be removed"
-        );
+      throw new AggregateError(
+        [error, cleanupError],
+        "Media message failed and its uploaded record could not be removed"
+      );
     }
     throw error;
   }
@@ -443,22 +458,22 @@ export function sendMediaMessage(req: Request, res: Response): void {
   res.status(201).json({ message });
 }
 
-export function readMedia(req: Request, res: Response): void {
+export async function readMedia(req: Request, res: Response): Promise<void> {
   const userId = authenticatedUserId(req);
   const parsedMediaKey = z.string().uuid().safeParse(req.params.mediaKey);
   if (!parsedMediaKey.success) {
     throw new HttpError(404, "Media not found");
   }
 
-  const media = getMediaRecord(parsedMediaKey.data);
+  const media = await getMediaRecord(parsedMediaKey.data);
   if (!media) {
     throw new HttpError(404, "Media not found");
   }
-  assertConversationMember(media.conversationId, userId);
+  await assertConversationMember(media.conversationId, userId);
 
   res
     .type(media.mimeType)
     .set("Cache-Control", "private, max-age=3600")
     .set("X-Content-Type-Options", "nosniff")
-    .sendFile(path.join(mediaDirectory, parsedMediaKey.data));
+    .send(Buffer.from(media.content));
 }

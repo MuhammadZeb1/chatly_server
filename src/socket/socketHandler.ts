@@ -2,7 +2,7 @@ import type { Server, Socket } from "socket.io";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { z } from "zod";
 import { env } from "../config/env";
-import { db } from "../database/db";
+import { db, initializeDatabase } from "../database/db";
 import { createMessage, conversationRoom } from "../services/chat";
 
 type AuthenticatedSocket = Socket & { userId: number };
@@ -53,28 +53,38 @@ function reportSocketError(
 
 export function attachSocketHandlers(io: Server): void {
   io.use((socket, next) => {
-    try {
+    void (async () => {
       const userId = socketUserId(socket.handshake.auth?.token);
-      if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) {
+      await initializeDatabase();
+      const result = await db.execute({
+        sql: "SELECT 1 FROM users WHERE id = ?",
+        args: [userId]
+      });
+      if (result.rows.length === 0) {
         next(new Error("Account no longer exists"));
         return;
       }
 
       (socket.data as { userId: number }).userId = userId;
       next();
-    } catch (error) {
+    })().catch((error: unknown) => {
       next(error instanceof Error ? error : new Error("Authentication failed"));
-    }
+    });
   });
 
   io.on("connection", (rawSocket) => {
     const socket = rawSocket as AuthenticatedSocket;
     socket.userId = (socket.data as { userId: number }).userId;
 
-    const memberships = db
-      .prepare("SELECT conversation_id FROM conversation_members WHERE user_id = ?")
-      .all(socket.userId) as Array<{ conversation_id: number }>;
-    void socket.join(memberships.map(({ conversation_id }) => conversationRoom(conversation_id)));
+    void db.execute({
+      sql: "SELECT conversation_id FROM conversation_members WHERE user_id = ?",
+      args: [socket.userId]
+    }).then((result) => {
+      const rooms = result.rows.map((row) =>
+        conversationRoom(Number(row.conversation_id))
+      );
+      return socket.join(rooms);
+    }).catch((error: unknown) => reportSocketError(socket, error));
 
     socket.on("conversation:join", (payload: unknown, ack?: Ack) => {
       const parsed = joinSchema.safeParse(payload);
@@ -83,19 +93,19 @@ export function attachSocketHandlers(io: Server): void {
         return;
       }
 
-      const membership = db
-        .prepare(
-          "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?"
-        )
-        .get(parsed.data.conversationId, socket.userId);
+      void db.execute({
+        sql: `SELECT 1 FROM conversation_members
+              WHERE conversation_id = ? AND user_id = ?`,
+        args: [parsed.data.conversationId, socket.userId]
+      }).then(async (result) => {
+        if (result.rows.length === 0) {
+          reportSocketError(socket, new Error("Conversation not found"), ack);
+          return;
+        }
 
-      if (!membership) {
-        reportSocketError(socket, new Error("Conversation not found"), ack);
-        return;
-      }
-
-      void socket.join(conversationRoom(parsed.data.conversationId));
-      ack?.({ ok: true });
+        await socket.join(conversationRoom(parsed.data.conversationId));
+        ack?.({ ok: true });
+      }).catch((error: unknown) => reportSocketError(socket, error, ack));
     });
 
     socket.on("message:send", (payload: unknown, ack?: Ack) => {
@@ -105,17 +115,14 @@ export function attachSocketHandlers(io: Server): void {
         return;
       }
 
-      try {
-        const message = createMessage(
+      void createMessage(
           parsed.data.conversationId,
           socket.userId,
           { type: "text", content: parsed.data.content }
-        );
+        ).then((message) => {
         io.to(conversationRoom(parsed.data.conversationId)).emit("message:new", message);
         ack?.({ ok: true, message });
-      } catch (error) {
-        reportSocketError(socket, error, ack);
-      }
+        }).catch((error: unknown) => reportSocketError(socket, error, ack));
     });
   });
 }

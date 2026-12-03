@@ -43,7 +43,7 @@ function isUniqueEmailError(error: unknown): boolean {
   );
 }
 
-export function register(req: Request, res: Response): void {
+export async function register(req: Request, res: Response): Promise<void> {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     throw validationError(parsed.error);
@@ -54,9 +54,13 @@ export function register(req: Request, res: Response): void {
 
   let userId: number;
   try {
-    const result = db
-      .prepare("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)")
-      .run(name, email, passwordHash);
+    const result = await db.execute({
+      sql: "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
+      args: [name, email, passwordHash]
+    });
+    if (result.lastInsertRowid === undefined) {
+      throw new Error("User registration did not return an ID");
+    }
     userId = Number(result.lastInsertRowid);
   } catch (error) {
     if (isUniqueEmailError(error)) {
@@ -65,22 +69,44 @@ export function register(req: Request, res: Response): void {
     throw error;
   }
 
-  const user = db
-    .prepare("SELECT id, name, email, created_at FROM users WHERE id = ?")
-    .get(userId) as UserRecord;
+  const selected = await db.execute({
+    sql: "SELECT id, name, email, created_at FROM users WHERE id = ?",
+    args: [userId]
+  });
+  const row = selected.rows[0];
+  if (!row) {
+    throw new Error("Registered user could not be loaded");
+  }
+  const user: UserRecord = {
+    id: Number(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    created_at: String(row.created_at)
+  };
 
   res.status(201).json({ token: createAuthToken(userId), user: publicUser(user) });
 }
 
-export function login(req: Request, res: Response): void {
+export async function login(req: Request, res: Response): Promise<void> {
   const parsed = credentialsSchema.safeParse(req.body);
   if (!parsed.success) {
     throw validationError(parsed.error);
   }
 
-  const user = db
-    .prepare("SELECT id, name, email, password_hash, created_at FROM users WHERE email = ?")
-    .get(parsed.data.email) as (UserRecord & { password_hash: string }) | undefined;
+  const result = await db.execute({
+    sql: "SELECT id, name, email, password_hash, created_at FROM users WHERE email = ?",
+    args: [parsed.data.email]
+  });
+  const row = result.rows[0];
+  const user = row
+    ? {
+        id: Number(row.id),
+        name: String(row.name),
+        email: String(row.email),
+        password_hash: String(row.password_hash),
+        created_at: String(row.created_at)
+      }
+    : undefined;
 
   if (!user || !bcrypt.compareSync(parsed.data.password, user.password_hash)) {
     throw new HttpError(401, "Invalid email or password");
@@ -92,14 +118,24 @@ export function login(req: Request, res: Response): void {
   });
 }
 
-export function currentUser(req: Request, res: Response): void {
+export async function currentUser(req: Request, res: Response): Promise<void> {
   if (!req.userId) {
     throw new HttpError(401, "Authentication required");
   }
 
-  const user = db
-    .prepare("SELECT id, name, email, created_at FROM users WHERE id = ?")
-    .get(req.userId) as UserRecord | undefined;
+  const result = await db.execute({
+    sql: "SELECT id, name, email, created_at FROM users WHERE id = ?",
+    args: [req.userId]
+  });
+  const row = result.rows[0];
+  const user: UserRecord | undefined = row
+    ? {
+        id: Number(row.id),
+        name: String(row.name),
+        email: String(row.email),
+        created_at: String(row.created_at)
+      }
+    : undefined;
 
   if (!user) {
     throw new HttpError(401, "Account no longer exists");

@@ -3,13 +3,11 @@ import cors, { type CorsOptions } from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import { Server } from "socket.io";
 import { env } from "./config/env";
-import { db } from "./database/db";
+import { db, initializeDatabase } from "./database/db";
 import { seedDatabase } from "./database/seed";
-import { HttpError } from "./errors";
+import { asyncHandler, HttpError } from "./errors";
 import { apiRouter } from "./routes/api";
 import { attachSocketHandlers } from "./socket/socketHandler";
-
-seedDatabase();
 
 const app = express();
 const httpServer = createServer(app);
@@ -27,6 +25,24 @@ app.disable("x-powered-by");
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "1mb" }));
 
+let serverInitialization: Promise<void> | undefined;
+function initializeServer(): Promise<void> {
+  if (!serverInitialization) {
+    serverInitialization = initializeDatabase()
+      .then(seedDatabase)
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        serverInitialization = undefined;
+        throw error;
+      });
+  }
+  return serverInitialization;
+}
+
+app.use((_req, _res, next) => {
+  void initializeServer().then(() => next(), next);
+});
+
 const io = new Server(httpServer, {
   cors: corsOptions
 });
@@ -34,19 +50,14 @@ app.set("io", io);
 
 attachSocketHandlers(io);
 
-app.get(["/health", "/api/health"], (_req, res) => {
-  try {
-    db.prepare("SELECT 1").get();
-    res.json({ status: "ok", database: "sqlite" });
-  } catch (error) {
-    console.error("Health check failed", error);
-    res.status(503).json({ status: "unhealthy" });
-  }
-});
+app.get(
+  ["/", "/api", "/health", "/api/health"],
+  asyncHandler(async (_req, res) => {
+    await db.execute("SELECT 1");
+    res.json({ status: "ok", database: "turso" });
+  })
+);
 app.use("/api", apiRouter);
-app.get(["/", "/api"], (_req, res) => {
-  res.json({ message: "Welcome to Chatly server!" });
-});
 app.use((_req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
