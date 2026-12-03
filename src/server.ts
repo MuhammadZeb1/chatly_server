@@ -42,6 +42,7 @@ app.use((_req, _res, next) => {
 });
 
 const io = new Server(httpServer, {
+  path: "/api/socket-io/socket.io",
   cors: corsOptions
 });
 app.set("io", io);

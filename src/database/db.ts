@@ -116,21 +116,47 @@ async function ensureUsersTable(): Promise<void> {
     }
   }
 
-  const updatedColumns = await db.execute("PRAGMA table_info(users)");
-  const columnNames = new Set(updatedColumns.rows.map((column) => String(column.name)));
-  if (!columnNames.has("role")) {
-    await db.execute(
-      "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin'))"
-    );
+  await addUserColumnIfMissing(
+    "role",
+    "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin'))"
+  );
+  await addUserColumnIfMissing(
+    "status",
+    "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected'))"
+  );
+  await addUserColumnIfMissing(
+    "last_login_at",
+    "ALTER TABLE users ADD COLUMN last_login_at TEXT"
+  );
+  await db.execute(
+    "UPDATE users SET last_login_at = created_at WHERE last_login_at IS NULL"
+  );
+}
+
+async function addUserColumnIfMissing(
+  columnName: string,
+  alterStatement: string
+): Promise<void> {
+  const result = await db.execute("PRAGMA table_info(users)");
+  if (result.rows.some((column) => String(column.name) === columnName)) {
+    return;
   }
-  if (!columnNames.has("status")) {
-    await db.execute(
-      "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected'))"
-    );
-  }
-  if (!columnNames.has("last_login_at")) {
-    await db.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT");
-    await db.execute("UPDATE users SET last_login_at = created_at WHERE last_login_at IS NULL");
+
+  try {
+    await db.execute(alterStatement);
+  } catch (error) {
+    const duplicateColumnMessage = `duplicate column name: ${columnName}`;
+    if (
+      !(error instanceof Error) ||
+      !error.message.toLowerCase().includes(duplicateColumnMessage)
+    ) {
+      throw error;
+    }
+
+    const refreshed = await db.execute("PRAGMA table_info(users)");
+    if (!refreshed.rows.some((column) => String(column.name) === columnName)) {
+      throw error;
+    }
   }
 }
 
