@@ -19,7 +19,12 @@ import {
   getPendingMessages,
   sendPendingMessage
 } from "../controllers/messageController";
-import { authenticate } from "../middleware/auth";
+import {
+  listAdminUsers,
+  listRoomMessages,
+  updateUserStatus
+} from "../controllers/roleController";
+import { authenticate, requireAdmin, requireChatAccess } from "../middleware/auth";
 import { asyncHandler } from "../errors";
 
 export const apiRouter = Router();
@@ -28,27 +33,59 @@ apiRouter.post("/auth/register", asyncHandler(register));
 apiRouter.post("/auth/login", asyncHandler(login));
 apiRouter.get("/auth/me", authenticate, asyncHandler(currentUser));
 
-apiRouter.get("/messages/pending", authenticate, asyncHandler(getPendingMessages));
-apiRouter.post("/messages/ack", authenticate, asyncHandler(acknowledgePendingMessages));
-apiRouter.post("/messages", authenticate, asyncHandler(sendPendingMessage));
+apiRouter.get("/admin/users", authenticate, requireAdmin, asyncHandler(listAdminUsers));
+apiRouter.patch(
+  "/admin/users/:id/status",
+  authenticate,
+  requireAdmin,
+  asyncHandler(updateUserStatus)
+);
+apiRouter.get(
+  "/messages",
+  authenticate,
+  requireChatAccess,
+  asyncHandler(listRoomMessages)
+);
 
-apiRouter.get("/users", authenticate, asyncHandler(listUsers));
-apiRouter.get("/conversations", authenticate, asyncHandler(listConversations));
-apiRouter.post("/conversations", authenticate, asyncHandler(createConversation));
+apiRouter.get(
+  "/messages/pending",
+  authenticate,
+  requireChatAccess,
+  asyncHandler(getPendingMessages)
+);
+apiRouter.post(
+  "/messages/ack",
+  authenticate,
+  requireChatAccess,
+  asyncHandler(acknowledgePendingMessages)
+);
+apiRouter.post(
+  "/messages",
+  authenticate,
+  requireChatAccess,
+  asyncHandler(sendPendingMessage)
+);
+
+apiRouter.get("/users", authenticate, requireChatAccess, asyncHandler(listUsers));
+apiRouter.get("/conversations", authenticate, requireChatAccess, asyncHandler(listConversations));
+apiRouter.post("/conversations", authenticate, requireChatAccess, asyncHandler(createConversation));
 apiRouter.get(
   "/conversations/:conversationId/messages",
   authenticate,
+  requireChatAccess,
   asyncHandler(listMessages)
 );
 apiRouter.post(
   "/conversations/:conversationId/messages",
   authenticate,
+  requireChatAccess,
   asyncHandler(sendMessage)
 );
 apiRouter.post(
   "/conversations/:conversationId/messages/media",
   authenticate,
+  requireChatAccess,
   mediaUpload,
   asyncHandler(sendMediaMessage)
 );
-apiRouter.get("/media/:mediaKey", authenticate, asyncHandler(readMedia));
+apiRouter.get("/media/:mediaKey", authenticate, requireChatAccess, asyncHandler(readMedia));

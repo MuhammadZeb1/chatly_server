@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import type { Request, Response } from "express";
+import type { Server } from "socket.io";
 import { z } from "zod";
 import { db } from "../database/db";
 import { HttpError } from "../errors";
@@ -23,14 +24,18 @@ const credentialsSchema = z.object({
   password: passwordSchema
 });
 const registerSchema = credentialsSchema.extend({
-  name: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(60)
 });
 
 type UserRecord = {
   id: number;
   name: string;
   phone_number: string | null;
+  email: string | null;
   created_at: string;
+  last_login_at: string;
+  role: "user" | "admin";
+  status: "pending" | "approved" | "rejected";
 };
 
 function publicUser(user: UserRecord) {
@@ -38,7 +43,11 @@ function publicUser(user: UserRecord) {
     id: user.id,
     name: user.name,
     phoneNumber: user.phone_number,
-    createdAt: user.created_at
+    email: user.email,
+    role: user.role,
+    status: user.status,
+    createdAt: user.created_at,
+    lastLoginAt: user.last_login_at
   };
 }
 
@@ -68,7 +77,9 @@ export async function register(req: Request, res: Response): Promise<void> {
   let userId: number;
   try {
     const result = await db.execute({
-      sql: "INSERT INTO users (name, phone_number, password_hash) VALUES (?, ?, ?)",
+      sql: `INSERT INTO users
+              (name, phone_number, password_hash, role, status, last_login_at)
+            VALUES (?, ?, ?, 'user', 'pending', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
       args: [name, phoneNumber, passwordHash]
     });
     if (result.lastInsertRowid === undefined) {
@@ -83,7 +94,8 @@ export async function register(req: Request, res: Response): Promise<void> {
   }
 
   const selected = await db.execute({
-    sql: "SELECT id, name, phone_number, created_at FROM users WHERE id = ?",
+    sql: `SELECT id, name, phone_number, email, created_at, last_login_at, role, status
+          FROM users WHERE id = ?`,
     args: [userId]
   });
   const row = selected.rows[0];
@@ -95,9 +107,17 @@ export async function register(req: Request, res: Response): Promise<void> {
     name: String(row.name),
     phone_number:
       row.phone_number === null ? null : String(row.phone_number),
-    created_at: String(row.created_at)
+    email: row.email === null ? null : String(row.email),
+    created_at: String(row.created_at),
+    last_login_at: String(row.last_login_at),
+    role: String(row.role) as UserRecord["role"],
+    status: String(row.status) as UserRecord["status"]
   };
 
+  if (user.status === "pending") {
+    const io = req.app.get("io") as Server | undefined;
+    io?.to("admins").emit("new_pending_user", publicUser(user));
+  }
   res.status(201).json({ token: createAuthToken(userId), user: publicUser(user) });
 }
 
@@ -108,19 +128,24 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   const result = await db.execute({
-    sql: `SELECT id, name, phone_number, password_hash, created_at
+    sql: `SELECT id, name, phone_number, email, password_hash, created_at,
+                 last_login_at, role, status
           FROM users WHERE phone_number = ?`,
     args: [parsed.data.phoneNumber]
   });
-  const row = result.rows[0];
-  const user = row
+  const foundRow = result.rows[0];
+  const user = foundRow
     ? {
-        id: Number(row.id),
-        name: String(row.name),
+        id: Number(foundRow.id),
+        name: String(foundRow.name),
         phone_number:
-          row.phone_number === null ? null : String(row.phone_number),
-        password_hash: String(row.password_hash),
-        created_at: String(row.created_at)
+          foundRow.phone_number === null ? null : String(foundRow.phone_number),
+        email: foundRow.email === null ? null : String(foundRow.email),
+        password_hash: String(foundRow.password_hash),
+        created_at: String(foundRow.created_at),
+        last_login_at: String(foundRow.last_login_at),
+        role: String(foundRow.role) as UserRecord["role"],
+        status: String(foundRow.status) as UserRecord["status"]
       }
     : undefined;
 
@@ -128,9 +153,38 @@ export async function login(req: Request, res: Response): Promise<void> {
     throw new HttpError(401, "Invalid phone number or password");
   }
 
+  await db.execute({
+    sql: "UPDATE users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    args: [user.id]
+  });
+  const latest = await db.execute({
+    sql: `SELECT id, name, phone_number, email, created_at, last_login_at, role, status
+          FROM users WHERE id = ?`,
+    args: [user.id]
+  });
+  const row = latest.rows[0];
+  if (!row) {
+    throw new HttpError(401, "Account no longer exists");
+  }
+
+  const authenticatedUser: UserRecord = {
+    id: Number(row.id),
+    name: String(row.name),
+    phone_number: row.phone_number === null ? null : String(row.phone_number),
+    email: row.email === null ? null : String(row.email),
+    created_at: String(row.created_at),
+    last_login_at: String(row.last_login_at),
+    role: String(row.role) as UserRecord["role"],
+    status: String(row.status) as UserRecord["status"]
+  };
+  if (authenticatedUser.status === "pending") {
+    const io = req.app.get("io") as Server | undefined;
+    io?.to("admins").emit("new_pending_user", publicUser(authenticatedUser));
+  }
+
   res.json({
-    token: createAuthToken(user.id),
-    user: publicUser(user)
+    token: createAuthToken(authenticatedUser.id),
+    user: publicUser(authenticatedUser)
   });
 }
 
@@ -140,7 +194,8 @@ export async function currentUser(req: Request, res: Response): Promise<void> {
   }
 
   const result = await db.execute({
-    sql: "SELECT id, name, phone_number, created_at FROM users WHERE id = ?",
+    sql: `SELECT id, name, phone_number, email, created_at, last_login_at, role, status
+          FROM users WHERE id = ?`,
     args: [req.userId]
   });
   const row = result.rows[0];
@@ -150,7 +205,11 @@ export async function currentUser(req: Request, res: Response): Promise<void> {
         name: String(row.name),
         phone_number:
           row.phone_number === null ? null : String(row.phone_number),
-        created_at: String(row.created_at)
+        email: row.email === null ? null : String(row.email),
+        created_at: String(row.created_at),
+        last_login_at: String(row.last_login_at),
+        role: String(row.role) as UserRecord["role"],
+        status: String(row.status) as UserRecord["status"]
       }
     : undefined;
 

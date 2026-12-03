@@ -153,10 +153,12 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
     `%${searchParsed.data.replace(/[\s().-]/g, "")}%`;
   const result = await db.execute({
     sql: `SELECT id, name, phone_number FROM users
-          WHERE id <> ? AND (
-            name LIKE ? COLLATE NOCASE
-            OR phone_number LIKE ?
-          )
+          WHERE id <> ?
+            AND (role = 'admin' OR status = 'approved')
+            AND (
+              name LIKE ? COLLATE NOCASE
+              OR phone_number LIKE ?
+            )
           ORDER BY name COLLATE NOCASE LIMIT 50`,
     args: [userId, search, phoneSearch]
   });
@@ -251,7 +253,7 @@ export async function createConversation(
     throw new HttpError(400, "You cannot start a conversation with yourself");
   }
   const partner = await db.execute({
-    sql: "SELECT 1 FROM users WHERE id = ?",
+    sql: "SELECT 1 FROM users WHERE id = ? AND (role = 'admin' OR status = 'approved')",
     args: [partnerId]
   });
   if (partner.rows.length === 0) {

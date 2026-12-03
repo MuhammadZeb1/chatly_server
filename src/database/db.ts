@@ -13,10 +13,22 @@ const usersTable = `CREATE TABLE IF NOT EXISTS users (
   phone_number TEXT UNIQUE,
   password_hash TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin')),
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK(status IN ('pending', 'approved', 'rejected')),
+  last_login_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   CHECK(email IS NOT NULL OR phone_number IS NOT NULL)
 )`;
 
 const schema = [
+  `CREATE TABLE IF NOT EXISTS room_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    sender_name TEXT NOT NULL,
+    sender_role TEXT NOT NULL CHECK(sender_role IN ('user', 'admin')),
+    text TEXT NOT NULL CHECK(length(text) BETWEEN 1 AND 4000),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     direct_key TEXT UNIQUE,
@@ -60,6 +72,8 @@ const schema = [
     ON conversation_members(user_id, conversation_id)`,
   `CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
     ON messages(conversation_id, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_room_messages_created
+    ON room_messages(id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_pending_messages_receiver_created
     ON pending_messages(receiver_id, created_at ASC)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_media_key
@@ -80,28 +94,43 @@ async function ensureUsersTable(): Promise<void> {
   if (!emailColumn) {
     throw new Error("Cannot migrate users table: email column is missing");
   }
-  if (phoneColumn && Number(emailColumn.notnull) === 0) {
-    return;
+  if (!phoneColumn || Number(emailColumn.notnull) !== 0) {
+    const phoneValue = phoneColumn ? "phone_number" : "NULL";
+    await db.execute("PRAGMA foreign_keys = OFF");
+    try {
+      await db.batch(
+        [
+          "CREATE TABLE users_before_phone_migration AS SELECT * FROM users",
+          "DROP TABLE users",
+          usersTable,
+          `INSERT INTO users
+             (id, name, email, phone_number, password_hash, created_at)
+           SELECT id, name, email, ${phoneValue}, password_hash, created_at
+           FROM users_before_phone_migration`,
+          "DROP TABLE users_before_phone_migration"
+        ],
+        "write"
+      );
+    } finally {
+      await db.execute("PRAGMA foreign_keys = ON");
+    }
   }
 
-  const phoneValue = phoneColumn ? "phone_number" : "NULL";
-  await db.execute("PRAGMA foreign_keys = OFF");
-  try {
-    await db.batch(
-      [
-        "CREATE TABLE users_before_phone_migration AS SELECT * FROM users",
-        "DROP TABLE users",
-        usersTable,
-        `INSERT INTO users
-           (id, name, email, phone_number, password_hash, created_at)
-         SELECT id, name, email, ${phoneValue}, password_hash, created_at
-         FROM users_before_phone_migration`,
-        "DROP TABLE users_before_phone_migration"
-      ],
-      "write"
+  const updatedColumns = await db.execute("PRAGMA table_info(users)");
+  const columnNames = new Set(updatedColumns.rows.map((column) => String(column.name)));
+  if (!columnNames.has("role")) {
+    await db.execute(
+      "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin'))"
     );
-  } finally {
-    await db.execute("PRAGMA foreign_keys = ON");
+  }
+  if (!columnNames.has("status")) {
+    await db.execute(
+      "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected'))"
+    );
+  }
+  if (!columnNames.has("last_login_at")) {
+    await db.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT");
+    await db.execute("UPDATE users SET last_login_at = created_at WHERE last_login_at IS NULL");
   }
 }
 
