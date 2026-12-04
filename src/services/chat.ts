@@ -169,7 +169,7 @@ export async function deleteMedia(mediaKey: string): Promise<void> {
 export async function getMediaRecord(mediaKey: string): Promise<{
   conversationId: number;
   mimeType: string;
-  content: Uint8Array;
+  content: ArrayBuffer;
 } | undefined> {
   const result = await db.execute({
     sql: `SELECT conversation_id AS conversationId, mime_type AS mimeType, content
@@ -180,22 +180,14 @@ export async function getMediaRecord(mediaKey: string): Promise<{
   if (!row) {
     return undefined;
   }
-  const content: unknown = row.content;
-  if (content instanceof ArrayBuffer) {
-    return {
-      conversationId: Number(row.conversationId),
-      mimeType: String(row.mimeType),
-      content: new Uint8Array(content)
-    };
+  if (!(row.content instanceof ArrayBuffer)) {
+    throw new Error("Stored media has an invalid binary representation");
   }
-  if (content instanceof Uint8Array) {
-    return {
-      conversationId: Number(row.conversationId),
-      mimeType: String(row.mimeType),
-      content
-    };
-  }
-  throw new Error("Stored media has an invalid binary representation");
+  return {
+    conversationId: Number(row.conversationId),
+    mimeType: String(row.mimeType),
+    content: row.content
+  };
 }
 
 export function conversationRoom(conversationId: number): string {
