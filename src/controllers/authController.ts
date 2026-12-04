@@ -5,16 +5,23 @@ import { z } from "zod";
 import { db } from "../database/db";
 import { HttpError } from "../errors";
 import { createAuthToken } from "../middleware/auth";
+import { normalizePhone } from "../utils/phone";
 
 const phoneNumberSchema = z.string()
   .trim()
   .min(8)
   .max(30)
-  .transform((phoneNumber) => phoneNumber.replace(/[\s().-]/g, ""))
-  .refine(
-    (phoneNumber) => /^\+?\d{8,15}$/.test(phoneNumber),
-    "Enter a valid phone number with 8 to 15 digits"
-  );
+  .transform((phoneNumber, context) => {
+    const normalized = normalizePhone(phoneNumber);
+    if (!normalized) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Enter a valid phone number with 8 to 15 digits"
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
 const passwordSchema = z.string().min(8).max(72).refine(
   (password) => Buffer.byteLength(password, "utf8") <= 72,
   "Password must be at most 72 bytes"

@@ -9,6 +9,7 @@
     "dev": "tsx watch src/server.ts",
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.json",
+    "test": "node --import tsx --test tests/phone.test.ts",
     "start": "node dist/server.js",
     "seed": "tsx src/database/seed.ts"
   },

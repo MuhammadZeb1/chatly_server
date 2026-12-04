@@ -1,5 +1,6 @@
 import { createClient, type Transaction } from "@libsql/client";
 import { env } from "../config/env";
+import { normalizePhone } from "../utils/phone";
 
 export const db = createClient({
   url: env.tursoDatabaseUrl,
@@ -38,6 +39,7 @@ const schema = [
     conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     joined_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_read_message_id INTEGER,
     PRIMARY KEY (conversation_id, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS messages (
@@ -246,6 +248,114 @@ async function addUserColumnIfMissing(
   }
 }
 
+async function normalizeExistingPhoneNumbers(): Promise<void> {
+  const result = await db.execute(
+    "SELECT id, phone_number FROM users WHERE phone_number IS NOT NULL"
+  );
+  const rows = result.rows.map((row) => ({
+    id: Number(row.id),
+    phoneNumber: String(row.phone_number)
+  }));
+  const normalizedRows = rows.flatMap((row) => {
+    const normalized = normalizePhone(row.phoneNumber);
+    return normalized ? [{ ...row, normalized }] : [];
+  });
+  const groups = new Map<string, number[]>();
+  for (const row of normalizedRows) {
+    const userIds = groups.get(row.normalized) ?? [];
+    userIds.push(row.id);
+    groups.set(row.normalized, userIds);
+  }
+
+  const collisions = [...groups.values()].filter((userIds) => userIds.length > 1);
+  const collisionUserIds = new Set(collisions.flat());
+  if (collisions.length > 0) {
+    console.error("[db:migration] phone normalization collisions; rows skipped", {
+      userIds: collisions
+    });
+  }
+
+  const updates = normalizedRows.filter(
+    (row) =>
+      row.phoneNumber !== row.normalized && !collisionUserIds.has(row.id)
+  );
+  if (updates.length > 0) {
+    const transaction = await db.transaction("write");
+    try {
+      for (const row of updates) {
+        await transaction.execute({
+          sql: `UPDATE users SET phone_number = ?
+                WHERE id = ? AND phone_number = ?`,
+          args: [row.normalized, row.id, row.phoneNumber]
+        });
+      }
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    } finally {
+      transaction.close();
+    }
+  }
+
+  console.info("[db:migration] phone normalization complete", {
+    updatedCount: updates.length,
+    invalidCount: rows.length - normalizedRows.length,
+    collisionCount: collisions.length
+  });
+}
+
+async function ensureConversationReadPositionColumn(): Promise<void> {
+  const transaction = await db.transaction("write");
+  let addedColumn = false;
+  try {
+    const columns = await transaction.execute(
+      "PRAGMA table_info(conversation_members)"
+    );
+    if (
+      !columns.rows.some(
+        (column) => String(column.name) === "last_read_message_id"
+      )
+    ) {
+      try {
+        await transaction.execute(
+          "ALTER TABLE conversation_members ADD COLUMN last_read_message_id INTEGER"
+        );
+        addedColumn = true;
+      } catch (error) {
+        const message =
+          typeof error === "object" &&
+          error !== null &&
+          "message" in error &&
+          typeof error.message === "string"
+            ? error.message.toLowerCase()
+            : "";
+        if (!message.includes("duplicate column name: last_read_message_id")) {
+          throw error;
+        }
+      }
+    }
+
+    if (addedColumn) {
+      await transaction.execute(`
+        UPDATE conversation_members
+        SET last_read_message_id = (
+          SELECT MAX(messages.id)
+          FROM messages
+          WHERE messages.conversation_id = conversation_members.conversation_id
+        )
+        WHERE last_read_message_id IS NULL
+      `);
+    }
+    await transaction.commit();
+  } catch (error) {
+    await transaction.rollback();
+    throw error;
+  } finally {
+    transaction.close();
+  }
+}
+
 let initialization: Promise<void> | undefined;
 
 export function initializeDatabase(): Promise<void> {
@@ -259,8 +369,10 @@ export function initializeDatabase(): Promise<void> {
         console.info("[db:migration] application schema started");
         return db.batch(schema, "write");
       })
+      .then(ensureConversationReadPositionColumn)
       .then(() => {
         console.info("[db:migration] application schema done");
+        return normalizeExistingPhoneNumbers();
       })
       .then(
         () => {

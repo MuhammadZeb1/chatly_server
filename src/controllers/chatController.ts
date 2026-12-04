@@ -6,6 +6,7 @@ import type { Server } from "socket.io";
 import { z } from "zod";
 import { db } from "../database/db";
 import { HttpError } from "../errors";
+import { normalizePhone } from "../utils/phone";
 import {
   assertConversationMember,
   conversationRoom,
@@ -20,6 +21,8 @@ import {
 type ConversationRecord = {
   id: number;
   createdAt: string;
+  unreadCount: number;
+  lastReadMessageId: number | null;
   partner: { id: number; name: string; phoneNumber: string | null };
   lastMessage: null | {
     id: number;
@@ -45,6 +48,9 @@ const messageSchema = z.object({
 const conversationSchema = z.object({
   userId: userIdSchema
 });
+const conversationReadSchema = z.object({
+  upToMessageId: z.number().int().positive()
+});
 const messageQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   before: z.preprocess(
@@ -52,7 +58,24 @@ const messageQuerySchema = z.object({
     z.number().int().positive().optional()
   )
 });
+const contactMatchSchema = z.object({
+  phoneNumbers: z.array(
+    z.string().trim().min(6).max(20).regex(/^\+?\d+$/)
+  ).max(500)
+});
 const mediaKindSchema = z.enum(["image", "voice"]);
+const contactMatchWindowMs = 60_000;
+const contactMatchRequestLimit = 10;
+const contactMatchRateLimits = new Map<
+  number,
+  { windowStartedAt: number; requestCount: number }
+>();
+const readReceiptWindowMs = 60_000;
+const readReceiptRequestLimit = 120;
+const readReceiptRateLimits = new Map<
+  number,
+  { windowStartedAt: number; requestCount: number }
+>();
 const mediaUploadParser = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024, files: 1 }
@@ -94,8 +117,14 @@ async function conversationById(
 ): Promise<ConversationRecord> {
   const result = await db.execute({
     sql: `SELECT c.id, c.created_at AS createdAt,
+                 mine.last_read_message_id AS lastReadMessageId,
                  partner.id AS partnerId, partner.name AS partnerName,
                  partner.phone_number AS partnerPhoneNumber,
+                 (SELECT COUNT(*) FROM messages unread
+                  WHERE unread.conversation_id = c.id
+                    AND unread.sender_id <> mine.user_id
+                    AND unread.id > COALESCE(mine.last_read_message_id, 0)
+                 ) AS unreadCount,
                  (SELECT m.id FROM messages m
                   WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
                  (SELECT m.content FROM messages m
@@ -122,6 +151,9 @@ async function conversationById(
   return {
     id: Number(row.id),
     createdAt: String(row.createdAt),
+    unreadCount: Number(row.unreadCount),
+    lastReadMessageId:
+      row.lastReadMessageId === null ? null : Number(row.lastReadMessageId),
     partner: {
       id: Number(row.partnerId),
       name: String(row.partnerName),
@@ -148,19 +180,92 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
     throw new HttpError(400, "Search query must be at most 100 characters");
   }
 
-  const search = `%${searchParsed.data}%`;
-  const phoneSearch =
-    `%${searchParsed.data.replace(/[\s().-]/g, "")}%`;
+  const searchTerm = searchParsed.data;
+  const exactPhoneNumber = normalizePhone(searchTerm);
+  if (searchTerm.length < 3 && !exactPhoneNumber) {
+    res.json({ users: [] });
+    return;
+  }
+
+  const conditions: string[] = [];
+  const args: (string | number)[] = [userId];
+  if (searchTerm.length >= 3) {
+    conditions.push("name LIKE ? COLLATE NOCASE", "phone_number LIKE ?");
+    args.push(
+      `%${searchTerm}%`,
+      `%${searchTerm.replace(/[\s().-]/g, "")}%`
+    );
+  }
+  if (exactPhoneNumber) {
+    conditions.push("phone_number = ?");
+    args.push(exactPhoneNumber);
+  }
   const result = await db.execute({
     sql: `SELECT id, name, phone_number FROM users
           WHERE id <> ?
             AND (role = 'admin' OR status = 'approved')
-            AND (
-              name LIKE ? COLLATE NOCASE
-              OR phone_number LIKE ?
-            )
+            AND (${conditions.join(" OR ")})
           ORDER BY name COLLATE NOCASE LIMIT 50`,
-    args: [userId, search, phoneSearch]
+    args
+  });
+
+  res.json({
+    users: result.rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      phoneNumber:
+        row.phone_number === null ? null : String(row.phone_number)
+    }))
+  });
+}
+
+function enforceContactMatchRateLimit(userId: number): void {
+  const now = Date.now();
+  if (contactMatchRateLimits.size > 1000) {
+    for (const [id, limit] of contactMatchRateLimits) {
+      if (now - limit.windowStartedAt >= contactMatchWindowMs) {
+        contactMatchRateLimits.delete(id);
+      }
+    }
+  }
+
+  const current = contactMatchRateLimits.get(userId);
+  if (!current || now - current.windowStartedAt >= contactMatchWindowMs) {
+    contactMatchRateLimits.set(userId, {
+      windowStartedAt: now,
+      requestCount: 1
+    });
+    return;
+  }
+  if (current.requestCount >= contactMatchRequestLimit) {
+    throw new HttpError(429, "Too many contact matches. Try again in a minute.");
+  }
+  current.requestCount += 1;
+}
+
+export async function matchContacts(req: Request, res: Response): Promise<void> {
+  const userId = authenticatedUserId(req);
+  enforceContactMatchRateLimit(userId);
+
+  const parsed = contactMatchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message ?? "Invalid contacts");
+  }
+
+  const phoneNumbers = [...new Set(parsed.data.phoneNumbers)];
+  if (phoneNumbers.length === 0) {
+    res.json({ users: [] });
+    return;
+  }
+
+  const placeholders = phoneNumbers.map(() => "?").join(", ");
+  const result = await db.execute({
+    sql: `SELECT id, name, phone_number FROM users
+          WHERE phone_number IN (${placeholders})
+            AND id <> ?
+            AND (role = 'admin' OR status = 'approved')
+          ORDER BY name COLLATE NOCASE`,
+    args: [...phoneNumbers, userId]
   });
 
   res.json({
@@ -180,8 +285,14 @@ export async function listConversations(
   const userId = authenticatedUserId(req);
   const result = await db.execute({
     sql: `SELECT c.id, c.created_at AS createdAt,
+                 mine.last_read_message_id AS lastReadMessageId,
                  partner.id AS partnerId, partner.name AS partnerName,
                  partner.phone_number AS partnerPhoneNumber,
+                 (SELECT COUNT(*) FROM messages unread
+                  WHERE unread.conversation_id = c.id
+                    AND unread.sender_id <> mine.user_id
+                    AND unread.id > COALESCE(mine.last_read_message_id, 0)
+                 ) AS unreadCount,
                  (SELECT m.id FROM messages m
                   WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS lastId,
                  (SELECT m.content FROM messages m
@@ -204,6 +315,9 @@ export async function listConversations(
   const conversations = result.rows.map((row) => ({
     id: Number(row.id),
     createdAt: String(row.createdAt),
+    unreadCount: Number(row.unreadCount),
+    lastReadMessageId:
+      row.lastReadMessageId === null ? null : Number(row.lastReadMessageId),
     partnerId: Number(row.partnerId),
     partnerName: String(row.partnerName),
     partnerPhoneNumber:
@@ -220,6 +334,8 @@ export async function listConversations(
     conversations: conversations.map((record) => ({
       id: record.id,
       createdAt: record.createdAt,
+      unreadCount: record.unreadCount,
+      lastReadMessageId: record.lastReadMessageId,
       partner: {
         id: record.partnerId,
         name: record.partnerName,
@@ -235,6 +351,90 @@ export async function listConversations(
               senderId: record.lastSenderId as number
             }
     }))
+  });
+}
+
+function enforceReadReceiptRateLimit(userId: number): void {
+  const now = Date.now();
+  if (readReceiptRateLimits.size > 1000) {
+    for (const [id, limit] of readReceiptRateLimits) {
+      if (now - limit.windowStartedAt >= readReceiptWindowMs) {
+        readReceiptRateLimits.delete(id);
+      }
+    }
+  }
+
+  const current = readReceiptRateLimits.get(userId);
+  if (!current || now - current.windowStartedAt >= readReceiptWindowMs) {
+    readReceiptRateLimits.set(userId, {
+      windowStartedAt: now,
+      requestCount: 1
+    });
+    return;
+  }
+  if (current.requestCount >= readReceiptRequestLimit) {
+    throw new HttpError(429, "Too many read receipts. Try again in a minute.");
+  }
+  current.requestCount += 1;
+}
+
+export async function markConversationRead(
+  req: Request,
+  res: Response
+): Promise<void> {
+  const userId = authenticatedUserId(req);
+  const parsedId = userIdSchema.safeParse(req.params.conversationId);
+  const parsedBody = conversationReadSchema.safeParse(req.body);
+  if (!parsedId.success || !parsedBody.success) {
+    throw new HttpError(
+      400,
+      parsedBody.success
+        ? "Invalid conversation id"
+        : (parsedBody.error.issues[0]?.message ?? "Invalid read position")
+    );
+  }
+
+  const conversationId = parsedId.data;
+  const { upToMessageId } = parsedBody.data;
+  await assertConversationMember(conversationId, userId);
+  enforceReadReceiptRateLimit(userId);
+
+  const message = await db.execute({
+    sql: "SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?",
+    args: [upToMessageId, conversationId]
+  });
+  if (message.rows.length === 0) {
+    throw new HttpError(404, "Message not found in conversation");
+  }
+
+  await db.execute({
+    sql: `UPDATE conversation_members
+          SET last_read_message_id =
+            MAX(COALESCE(last_read_message_id, 0), ?)
+          WHERE conversation_id = ? AND user_id = ?`,
+    args: [upToMessageId, conversationId, userId]
+  });
+
+  const result = await db.execute({
+    sql: `SELECT mine.last_read_message_id AS lastReadMessageId,
+                 (SELECT COUNT(*) FROM messages unread
+                  WHERE unread.conversation_id = mine.conversation_id
+                    AND unread.sender_id <> mine.user_id
+                    AND unread.id > COALESCE(mine.last_read_message_id, 0)
+                 ) AS unreadCount
+          FROM conversation_members mine
+          WHERE mine.conversation_id = ? AND mine.user_id = ?`,
+    args: [conversationId, userId]
+  });
+  const row = result.rows[0];
+  if (!row) {
+    throw new HttpError(404, "Conversation not found");
+  }
+  res.json({
+    conversationId,
+    lastReadMessageId:
+      row.lastReadMessageId === null ? null : Number(row.lastReadMessageId),
+    unreadCount: Number(row.unreadCount)
   });
 }
 

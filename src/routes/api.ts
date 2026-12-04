@@ -9,6 +9,8 @@ import {
   listConversations,
   listMessages,
   listUsers,
+  markConversationRead,
+  matchContacts,
   mediaUpload,
   readMedia,
   sendMediaMessage,
@@ -67,8 +69,20 @@ apiRouter.post(
 );
 
 apiRouter.get("/users", authenticate, requireChatAccess, asyncHandler(listUsers));
+apiRouter.post(
+  "/contacts/match",
+  authenticate,
+  requireChatAccess,
+  asyncHandler(matchContacts)
+);
 apiRouter.get("/conversations", authenticate, requireChatAccess, asyncHandler(listConversations));
 apiRouter.post("/conversations", authenticate, requireChatAccess, asyncHandler(createConversation));
+apiRouter.post(
+  "/conversations/:conversationId/read",
+  authenticate,
+  requireChatAccess,
+  asyncHandler(markConversationRead)
+);
 apiRouter.get(
   "/conversations/:conversationId/messages",
   authenticate,

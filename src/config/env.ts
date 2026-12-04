@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { z } from "zod";
+import { normalizePhone } from "../utils/phone";
 
 dotenv.config();
 
@@ -15,8 +16,17 @@ const envSchema = z.object({
     .trim()
     .min(8)
     .max(30)
-    .transform((phoneNumber) => phoneNumber.replace(/[\s().-]/g, ""))
-    .refine((phoneNumber) => /^\+?\d{8,15}$/.test(phoneNumber))
+    .transform((phoneNumber, context) => {
+      const normalized = normalizePhone(phoneNumber);
+      if (!normalized) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "SEED_USER_PHONE_NUMBER must be a valid phone number"
+        });
+        return z.NEVER;
+      }
+      return normalized;
+    })
     .optional(),
   SEED_USER_PASSWORD: z.string().min(8).max(72).refine(
     (password) => Buffer.byteLength(password, "utf8") <= 72,
